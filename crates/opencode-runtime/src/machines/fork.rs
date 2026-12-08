@@ -2,7 +2,7 @@
 //! the `/fork` picker (`Dialog`) keeps the picker open and still until the forked session opens,
 //! then closes it; one from the timeline's "Fork from here" (`Inline`) can fork again once it
 //! opens. Each fork has its attempt and a 30 s bound (`FORK_TIMEOUT_MS`); moving to another
-//! session cancels it.
+//! session cancels it, except a session menu's (`Menu`).
 
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -14,6 +14,9 @@ pub const TIMEOUT_SECS: f64 = 30.0;
 pub enum Surface {
     Dialog,
     Inline,
+    /// A session menu's Fork (ours only): the session need not be open, so leaving it doesn't
+    /// cancel the fork.
+    Menu,
 }
 
 /// What a fork keeps: the whole history, or the history strictly before one of its prompts
@@ -129,7 +132,7 @@ impl<D: Clone> Fork<D> {
                 self.state = State::Idle;
                 Effects::one(Effect::Fail { why: String::new() })
             }
-            (State::Forking { .. }, Event::Left) => {
+            (State::Forking { surface: Surface::Dialog | Surface::Inline, .. }, Event::Left) => {
                 self.state = State::Idle;
                 Effects::none()
             }

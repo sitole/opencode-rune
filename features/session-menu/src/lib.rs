@@ -208,6 +208,11 @@ fn item(id: &'static str, title: impl Into<String>, enabled: bool) -> Line {
     Line::Item(Item { id, title: title.into(), enabled, danger: false })
 }
 
+/// Fork (ours only): forks the whole session and opens the new one.
+fn fork_item(enabled: bool) -> Line {
+    item("fork", opencode_i18n::t!("rune.session.fork"), enabled)
+}
+
 /// A word with Desktop's trailing ellipsis for an item that asks first ("Delete…").
 fn asks(word: &str) -> String {
     format!("{word}\u{2026}")
@@ -278,7 +283,7 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
                 let sep = (!extra.is_empty()).then_some(Line::Sep);
                 return extra.into_iter().chain(sep).chain(close).collect();
             }
-            // `tab-nav.tsx:667-695` (opencode#66576, opencode#67748): Rename, Regenerate title, extras, Mark read/unread, ---, Copy >, Export..., ---, Close..., ---, Delete...
+            // `tab-nav.tsx:667-695` (opencode#66576, opencode#67748): Rename, Regenerate title, extras, Mark read/unread, ---, Copy >, Fork (ours only), Export..., ---, Close..., ---, Delete...
             let regenerating = host.menus().generating(&t.server, &t.id);
             let copy_sub = copy::submenu(host, &t.server, &t.id);
             [
@@ -290,7 +295,10 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
             .chain(read_item)
             .chain([Line::Sep])
             .chain(copy_sub)
-            .chain([item("export", asks(opencode_i18n::t!("common.export")), known && !exporting(host, &t.server, &t.id))])
+            .chain([
+                fork_item(known && !subagent && !host.forking()),
+                item("export", asks(opencode_i18n::t!("common.export")), known && !exporting(host, &t.server, &t.id)),
+            ])
             .chain([Line::Sep])
             .chain(close)
             .chain([Line::Sep, item("delete", asks(opencode_i18n::t!("common.delete")), known)])
@@ -303,6 +311,7 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
             [
                 item("rename", opencode_i18n::t!("common.rename"), !regenerating),
                 item("regenerate-title", opencode_i18n::t!("common.regenerateTitle"), !editing && !regenerating),
+                fork_item(!host.forking()),
                 item("export", asks(opencode_i18n::t!("common.export")), !exporting(host, &t.server, &t.id)),
                 Line::Sep,
                 item("delete", asks(opencode_i18n::t!("common.delete")), true),
@@ -312,7 +321,7 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
         }
         Spot::Row => {
             // `home/sessions/view.tsx:924-942`, `project-session-row.tsx:214-230` (opencode#66576, opencode#67748):
-            // Rename, Regenerate title, Mark read/unread, ---, Copy >, Export..., ---, Delete...
+            // Rename, Regenerate title, Mark read/unread, ---, Copy >, Fork (ours only), Export..., ---, Delete...
             let regenerating = host.menus().generating(&t.server, &t.id);
             let subagent = known.is_some_and(|i| i.parent.is_some());
             let copy_sub = copy::submenu(host, &t.server, &t.id);
@@ -325,6 +334,7 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
                 .chain([Line::Sep])
                 .chain(copy_sub)
                 .chain([
+                    fork_item(!subagent && !host.forking()),
                     item("export", asks(opencode_i18n::t!("common.export")), !exporting(host, &t.server, &t.id)),
                     Line::Sep,
                     item("delete", asks(opencode_i18n::t!("common.delete")), true),
@@ -508,6 +518,7 @@ pub fn run(host: &mut dyn SessionMenuHost, t: &Target, id: &str, tx: &mut Tx) {
         "archive" => host.archive_session(&t.server, &t.id, tx),
         "unarchive" => host.unarchive_session(&t.server, &t.id),
         "duplicate" => host.duplicate_session(&t.server, &t.id, tx),
+        "fork" => host.fork_session(&t.server, &t.id, tx),
         "read" | "unread" => {
             let _ = on_server(host, &t.server, |h| {
                 if id == "read" {

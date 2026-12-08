@@ -255,6 +255,13 @@ pub fn fork_target(host: &mut dyn ForkHost, session: &str, target: Target, tx: &
     step_fork(host, event, tx)
 }
 
+/// A session menu's Fork: forks `session` whole and opens the new session, whether `session` is
+/// open or its transcript loaded. False when none started (another fork is on its way).
+pub fn fork_whole(host: &mut dyn ForkHost, session: &str, tx: &mut Tx) -> bool {
+    let event = Event::Requested { surface: Surface::Menu, session: session.to_owned(), boundary: Boundary::Full, now: host.clock() };
+    is_root_session(host, session) && step_fork(host, event, tx)
+}
+
 /// Steps the fork machine and carries out what it says. True when it changed anything.
 fn step_fork(host: &mut dyn ForkHost, event: Event, tx: &mut Tx) -> bool {
     let effects = host.fork_mut().machine.step(event);
@@ -520,7 +527,7 @@ pub fn settled(host: &mut dyn ForkHost, attempt: u32, result: Result<Option<Sess
 }
 
 /// Each frame: a fork past its 30 s bound fails, and one whose session isn't open any more is
-/// dropped. True when either happened.
+/// dropped, unless a session menu started it. True when either happened.
 pub fn poll(host: &mut dyn ForkHost, tx: &mut Tx) -> bool {
     let (session, due) = match &host.fork().machine.state {
         machine::State::Forking { session, due, .. } => (session.clone(), *due),
@@ -538,7 +545,10 @@ pub fn poll(host: &mut dyn ForkHost, tx: &mut Tx) -> bool {
         }
     };
     if !host.is_session_open(&session) {
-        return step_fork(host, Event::Left, tx);
+        let changed = step_fork(host, Event::Left, tx);
+        if matches!(host.fork().machine.state, machine::State::Idle) {
+            return changed;
+        }
     }
     let now = host.clock();
     if now + 1e-9 >= due {
@@ -765,7 +775,7 @@ pub fn view<H: ForkHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> [El; 2] {
     } else {
         // While a fork runs the rows hold still, and its row shows a loader for its time
         // (`fork-dialog.tsx:164-189`, `Loader class="size-3"`).
-        let pending = host.fork().pending();
+        let pending = host.fork().pending().filter(|_| host.fork().forking_session() == Some(session.as_str()));
         let pending_key = pending.as_ref().map(target_key);
         let mut el = col().key("fork-results").w_full().px(6.0).pb(6.0).gap(ROW_GAP);
         for item in &list_items {

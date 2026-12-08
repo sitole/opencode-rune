@@ -608,7 +608,7 @@ fn open_menu(
     tx: &mut Tx,
 ) {
     // `recent-sessions.tsx:1339-1372` (opencode#66576): Rename, Pin/Unpin, Mark read/unread, Mute,
-    // Hide, (Move up/down when pinned), ---, Copy >, Export…, ---, Archive, Delete….
+    // Hide, (Move up/down when pinned), ---, Copy >, Fork (ours only), Export…, ---, Archive, Delete….
     crate::session_menu::hydrate(s);
     let target = Target::on(server, id, Spot::Row);
     let read = crate::session_menu::lines(s, &target).into_iter().find_map(|line| match line {
@@ -654,6 +654,7 @@ fn open_menu(
         menu = menu.submenu(sub_id, title, sub);
     }
     menu = menu
+        .item(s.fork_menu_item(!subagent))
         .item(Item::new("export", format!("{}\u{2026}", t!("common.export"))).enabled(!s.exporting(server, id)))
         .separator()
         .item(Item::new("archive", t!("common.archive")))

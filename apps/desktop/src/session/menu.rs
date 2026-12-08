@@ -325,6 +325,16 @@ impl SessionMenuHost for App {
         crate::servers::runtime::with_server(self, server, |s| App::unarchive_session(s, id));
     }
 
+    fn fork_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
+        // The write must go on `server`'s writer: its reply settles, and opens the fork, on that
+        // server's checkout.
+        crate::servers::runtime::with_server(self, server, |s| crate::fork::fork_whole(s, id, tx));
+    }
+
+    fn forking(&self) -> bool {
+        self.kernel.slots.get(&crate::fork::FORK).pending().is_some()
+    }
+
     fn record_inbox_shown(&mut self) {
         App::record_inbox_shown(self);
     }
@@ -437,6 +447,11 @@ impl App {
 
     pub(crate) fn export_session_on(&mut self, server: &ServerKey, id: &str) {
         export_session_on(self, server, id);
+    }
+
+    /// Fork for the session menus built outside [`lines`]; its pick goes to [`run`].
+    pub(crate) fn fork_menu_item(&self, allowed: bool) -> opencode_ui::popup::Item {
+        opencode_ui::popup::Item::new("fork", opencode_i18n::t!("rune.session.fork")).enabled(allowed && !SessionMenuHost::forking(self))
     }
 }
 

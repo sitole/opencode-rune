@@ -715,6 +715,7 @@ fn open_session_menu(
         menu = menu.submenu(sid, title, sub);
     }
     menu = menu
+        .item(s.fork_menu_item(!subagent))
         .item(Item::new("export", format!("{}\u{2026}", t!("common.export"))).enabled(!s.exporting(server, id)))
         .separator()
         .items((!archived).then(|| Item::new("hide-until-reply", t!("navigation.rowAction.hideUntilReply"))))

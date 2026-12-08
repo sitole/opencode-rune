@@ -308,6 +308,14 @@ pub trait SessionMenuHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlay
     fn duplicate_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
         let _ = (server, id, tx);
     }
+    /// Forks session `id` on `server` whole and opens the new session (the menus' Fork).
+    fn fork_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
+        let _ = (server, id, tx);
+    }
+    /// Whether a fork is on its way: one runs at a time, so the menus' Fork waits for it.
+    fn forking(&self) -> bool {
+        false
+    }
     /// Snapshots the inbox's visible row order before a delete hides or removes sessions
     /// (`packages/app/src/shell/titlebar/inbox.tsx:212-248`, `opencode#66558`).
     fn record_inbox_shown(&mut self) {}
