@@ -10,6 +10,10 @@
   "question.required": "أضف سؤالاً بعد /btw",
   "retry": "إعادة المحاولة",
   "send": "إرسال",
+  "startSession": "بدء جلسة",
+  "startSession.error": "تعذّر بدء جلسة",
+  "startSession.unavailable": "الجلسة أو خادمها غير متاح للتغييرات.",
+  "startingSession": "جارٍ البدء…",
   "tab.title": "/btw",
   "tab.unread": "إجابة جديدة"
 }

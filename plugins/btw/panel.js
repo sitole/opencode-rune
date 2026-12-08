@@ -347,6 +347,8 @@ function failed(env, view, session, id, failure) {
 function turn(env, view, session, id, chat, n, look) {
     const t = chat.turns[n];
     const latest = n === chat.turns.length - 1;
+    // While Start session runs, the latest turn shows what it showed before.
+    const status = chat.status.kind === "promoting" ? chat.status.prior : chat.status;
     const agent = capitalize(t.agent);
     const model = modelLabel(env, t.model);
     const stamp = t.created != null ? env.I18n.Date(t.created, "time") : "";
@@ -365,18 +367,20 @@ function turn(env, view, session, id, chat, n, look) {
                 return answered(env, view, id, n, t.answer, agent, model, t.duration, took);
             })
         );
-    } else if (latest && chat.status.kind === "running") {
+    } else if (latest && status.kind === "running") {
         parts.push(ui.row(WORKING, [ui.shimmer(env.I18n.T("working"), WORKING_TEXT)]));
-    } else if (latest && chat.status.kind === "failed") {
-        parts.push(failed(env, view, session, id, chat.status.failure));
+    } else if (latest && status.kind === "failed") {
+        parts.push(failed(env, view, session, id, status.failure));
     }
     return ui.col({ key: `btw-turn-${n}`, w: "full", mt: n === 0 ? 0 : TURN_GAP }, parts);
 }
 
-// The follow-up composer under the thread: a field that grows, and Send beside it.
+// The follow-up composer under the thread: a field that grows, and Start session and Send beside
+// it. Start session shows from the start, off until a turn is answered, so the bar keeps its shape.
 function composer(env, session, id, chat) {
     const editor = env.editor(session, id);
-    const busy = chat.status.kind === "running";
+    const promoting = chat.status.kind === "promoting";
+    const busy = chat.status.kind === "running" || promoting;
     const send = () => {
         env.followUp(session, id);
     };
@@ -395,6 +399,16 @@ function composer(env, session, id, chat) {
                 onSubmit: send,
             }),
             ui.row(COMPOSER_ACTIONS, [
+                ui.button({
+                    key: "btw-start-session",
+                    text: env.I18n.T(promoting ? "startingSession" : "startSession"),
+                    variant: "outline",
+                    size: "small",
+                    disabled: !env.canPromote(session, id) || !env.canWrite(),
+                    onPress: () => {
+                        env.startSession(session, id);
+                    },
+                }),
                 ui.button({
                     key: "btw-send",
                     text: env.I18n.T("send"),

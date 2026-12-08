@@ -10,6 +10,10 @@
   "question.required": "/btw の後に質問を追加してください",
   "retry": "再試行",
   "send": "送信",
+  "startSession": "セッションを開始",
+  "startSession.error": "セッションを開始できませんでした",
+  "startSession.unavailable": "セッションまたはそのサーバーは変更できません。",
+  "startingSession": "開始しています…",
   "tab.title": "/btw",
   "tab.unread": "新しい回答"
 }

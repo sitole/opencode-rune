@@ -10,6 +10,10 @@
   "question.required": "Fügen Sie nach /btw eine Frage hinzu",
   "retry": "Erneut versuchen",
   "send": "Senden",
+  "startSession": "Sitzung starten",
+  "startSession.error": "Sitzung konnte nicht gestartet werden",
+  "startSession.unavailable": "Die Sitzung oder ihr Server ist für Änderungen nicht verfügbar.",
+  "startingSession": "Wird gestartet…",
   "tab.title": "/btw",
   "tab.unread": "Neue Antwort"
 }

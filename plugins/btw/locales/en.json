@@ -17,5 +17,9 @@
   "retry": "Retry",
   "copy": "Copy answer",
   "followUp.placeholder": "Ask a follow-up…",
-  "send": "Send"
+  "send": "Send",
+  "startSession": "Start session",
+  "startingSession": "Starting…",
+  "startSession.error": "Couldn’t start a session",
+  "startSession.unavailable": "The session or its server isn’t available for changes."
 }

@@ -10,6 +10,10 @@
   "question.required": "请在 /btw 后添加问题",
   "retry": "重试",
   "send": "发送",
+  "startSession": "开始会话",
+  "startSession.error": "无法开始会话",
+  "startSession.unavailable": "该会话或其服务器无法进行更改。",
+  "startingSession": "正在开始…",
   "tab.title": "/btw",
   "tab.unread": "新回答"
 }

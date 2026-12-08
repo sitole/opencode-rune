@@ -10,6 +10,10 @@
   "question.required": "הוסף שאלה אחרי /btw",
   "retry": "ניסיון חוזר",
   "send": "שליחה",
+  "startSession": "התחלת סשן",
+  "startSession.error": "לא ניתן היה להתחיל סשן",
+  "startSession.unavailable": "הסשן או השרת שלו אינם זמינים לשינויים.",
+  "startingSession": "מתחיל…",
   "tab.title": "/btw",
   "tab.unread": "תשובה חדשה"
 }

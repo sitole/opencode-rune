@@ -2,8 +2,8 @@
 // session's model a side question (`POST /api/session/:id/generate`), without adding to the
 // conversation, and shows it in a tab of its own: the question as a prompt, Working while it
 // runs, then the answer as a reply, or why it failed with Retry. The tab's composer asks
-// follow-ups with the thread so far. Each tab's chat is kept in the session's store until the
-// tab closes.
+// follow-ups with the thread so far, and Start session carries the answered thread into a new
+// session of its own. Each tab's chat is kept in the session's store until the tab closes.
 
 const plugin = require("@opencode/plugin");
 const machine = require("./machine");
@@ -12,6 +12,8 @@ const panel = require("./panel");
 const INSTRUCTIONS =
     "The user is asking a quick side question about the conversation so far. Answer directly and concisely in markdown from what you already know. Do not call any tools and do not take any actions.";
 const FOLLOW_UP = "Continue the side-question conversation below.";
+const PROMOTE_INTRO = "I asked these side questions about {session}, with their answers:";
+const PROMOTE_DEFAULT = "Continue from here with this in mind.";
 
 module.exports = plugin.defineWindow((ctx) => {
     const I18n = ctx.GetService("I18n");
@@ -20,6 +22,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Layout = ctx.GetService("Layout");
     const System = ctx.GetService("System");
     const Toast = ctx.GetService("Toast");
+    const Tabs = ctx.GetService("Tabs");
     const Store = ctx.GetService("Store");
     const chats = Store.SessionValue("chats", { chats: [] });
     const state = machine.new();
@@ -130,6 +133,68 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    // The new session's first prompt: the parent session as a mention, the answered side
+    // questions, then what the user typed in the follow-up field, if anything.
+    function openingOf(session, turns, note) {
+        const thread = turns
+            .map((t) => {
+                const quoted = t.question
+                    .split("\n")
+                    .map((line) => `> ${line}`)
+                    .join("\n");
+                return `${quoted}\n\n${t.answer}`;
+            })
+            .join("\n\n---\n\n");
+        const ask = note !== "" ? note : PROMOTE_DEFAULT;
+        return `${PROMOTE_INTRO.replace("{session}", `@session:${session}`)}\n\n${thread}\n\n---\n\n${ask}`;
+    }
+
+    function failPromote(session, id, attempt, message) {
+        dispatch(session, { type: "promote-failed", session, id, attempt, message });
+    }
+
+    // Creates a session where the parent works, with its agent and model, then sends it the
+    // opening prompt. A prompt the server refuses leaves no empty session behind.
+    function promote(session, id, attempt, turns, parent, note) {
+        const opts = parent.serverId ? { server: parent.serverId } : undefined;
+        task.spawn(async () => {
+            const createBody = { location: { directory: parent.directory } };
+            if (parent.agent) createBody.agent = parent.agent;
+            if (parent.providerId && parent.modelId) {
+                createBody.model = { providerID: parent.providerId, id: parent.modelId };
+                if (parent.variant && parent.variant !== "default") {
+                    createBody.model.variant = parent.variant;
+                }
+            }
+            const created = await Server.RequestAsync("POST", "/api/session", createBody, opts);
+            const json = created.json || {};
+            const newId = (json.data && json.data.id) || json.id || "";
+            if (!created.ok || typeof newId !== "string" || newId === "") {
+                failPromote(session, id, attempt, created.error);
+                return;
+            }
+            const text = openingOf(session, turns, note);
+            const sent = await Server.RequestAsync("POST", `/api/session/${newId}/prompt`, { text }, opts);
+            if (!sent.ok) {
+                const s = sent.status;
+                if (s >= 400 && s < 500 && s !== 408 && s !== 409 && s !== 425 && s !== 429) {
+                    await Server.RequestAsync("DELETE", `/api/session/${newId}`, undefined, opts);
+                    failPromote(session, id, attempt, sent.error);
+                    return;
+                }
+            }
+            dispatch(session, {
+                type: "promote-succeeded",
+                session,
+                id,
+                attempt,
+                server: parent.serverId || undefined,
+                sessionId: newId,
+                note,
+            });
+        });
+    }
+
     function dispatch(session, event) {
         const before = state.sessions[session] && state.sessions[session][event.id];
         const effects = machine.step(state, event);
@@ -158,6 +223,18 @@ module.exports = plugin.defineWindow((ctx) => {
                 });
             } else if (effect.type === "generate") {
                 generate(session, effect.id, effect.attempt, effect.turns);
+            } else if (effect.type === "promote") {
+                promote(session, effect.id, effect.attempt, effect.turns, effect.parent, effect.note);
+            } else if (effect.type === "promote-error") {
+                const message = effect.message ? effect.message.trim() : "";
+                Toast.Error(I18n.T("startSession.error"), message === "" ? undefined : message);
+            } else if (effect.type === "open-session") {
+                const c = composers[`${session}\n${effect.id}`];
+                // Text typed while the session was being made stays.
+                if (effect.note !== "" && c && c.editor.Text().trim() === effect.note) {
+                    c.editor.SetText("");
+                }
+                Tabs.Open({ server: effect.server, sessionId: effect.sessionId, focus: true });
             }
         }
     }
@@ -198,11 +275,35 @@ module.exports = plugin.defineWindow((ctx) => {
             });
         },
         editor: (session, id) => composer(session, id).editor,
+        canWrite: () => Server.CanWrite(),
+        canPromote: (session, id) => machine.canPromote(state, saved(session), session, id),
+        startSession: (session, id) => {
+            if (!machine.canPromote(state, saved(session), session, id)) {
+                return;
+            }
+            let parent = Sessions.Get(session);
+            if (parent == null) {
+                const r = Sessions.Routed();
+                parent = r != null && r.id === session ? r : null;
+            }
+            if (parent == null || !parent.directory || !Server.CanWrite()) {
+                Toast.Error(I18n.T("startSession.error"), I18n.T("startSession.unavailable"));
+                return;
+            }
+            dispatch(session, {
+                type: "promote-requested",
+                session,
+                id,
+                saved: machine.find(saved(session), id),
+                parent,
+                note: composer(session, id).editor.Text(),
+            });
+        },
         followUp: (session, id) => {
             const chat = machine.view(state, saved(session), session, id);
             const editor = composer(session, id).editor;
             const question = editor.Text().trim();
-            if (chat == null || chat.status.kind === "running" || question === "") {
+            if (chat == null || chat.status.kind === "running" || chat.status.kind === "promoting" || question === "") {
                 return;
             }
             const [, agent, model] = routed();

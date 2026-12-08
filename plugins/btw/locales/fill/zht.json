@@ -10,6 +10,10 @@
   "question.required": "請在 /btw 後加入問題",
   "retry": "重試",
   "send": "傳送",
+  "startSession": "開始工作階段",
+  "startSession.error": "無法開始工作階段",
+  "startSession.unavailable": "此工作階段或其伺服器無法進行變更。",
+  "startingSession": "正在開始…",
   "tab.title": "/btw",
   "tab.unread": "新回答"
 }

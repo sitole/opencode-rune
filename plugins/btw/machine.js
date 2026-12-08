@@ -4,7 +4,8 @@
 // store.
 //
 // A chat is `{ turns, status }`. Every turn but the latest has an answer; `status` is the latest
-// turn's: `idle` (answered, ready for a follow-up), `running` or `failed`.
+// turn's: `idle` (answered, ready for a follow-up), `running` or `failed`, or `promoting` while
+// Start session creates a session from the answered turns (`prior` is the status it returns to).
 
 const machine = {};
 
@@ -95,6 +96,19 @@ function running(state, session, id, attempt) {
     return null;
 }
 
+// The promoting chat of `attempt`, if it still is.
+function promoting(state, session, id, attempt) {
+    const c = live(state, session, id);
+    if (c && c.status.kind === "promoting" && c.status.attempt === attempt) {
+        return c;
+    }
+    return null;
+}
+
+function answered(turns) {
+    return turns.filter((t) => t.answer != null && trim(t.answer) !== "");
+}
+
 function persist(id, turns) {
     return { type: "persist-chat", chat: { id, turns } };
 }
@@ -118,7 +132,7 @@ machine.step = function (state, event) {
     } else if (event.type === "followed-up") {
         const question = trim(event.turn.question);
         const c = current(state, event.saved ? [event.saved] : [], event.session, event.id);
-        if (question === "" || c == null || c.status.kind === "running") {
+        if (question === "" || c == null || c.status.kind === "running" || c.status.kind === "promoting") {
             return [];
         }
         // A follow-up after a failure takes the unanswered turn's place.
@@ -167,6 +181,33 @@ machine.step = function (state, event) {
             });
         }
         return [];
+    } else if (event.type === "promote-requested") {
+        const c = current(state, event.saved ? [event.saved] : [], event.session, event.id);
+        if (c == null || c.status.kind === "running" || c.status.kind === "promoting") {
+            return [];
+        }
+        const turns = answered(c.turns);
+        if (turns.length === 0) {
+            return [];
+        }
+        state.issued += 1;
+        const attempt = state.issued;
+        put(state, event.session, event.id, {
+            turns: c.turns,
+            status: { kind: "promoting", attempt, prior: c.status },
+        });
+        return [{ type: "promote", id: event.id, attempt, turns, parent: event.parent, note: trim(event.note) }];
+    } else if (event.type === "promote-succeeded" || event.type === "promote-failed") {
+        // A closed tab no longer promotes, so its late completion opens nothing.
+        const c = promoting(state, event.session, event.id, event.attempt);
+        if (c == null) {
+            return [];
+        }
+        put(state, event.session, event.id, { turns: c.turns, status: c.status.prior });
+        if (event.type === "promote-failed") {
+            return [{ type: "promote-error", message: event.message ?? null }];
+        }
+        return [{ type: "open-session", id: event.id, server: event.server, sessionId: event.sessionId, note: event.note }];
     }
     // A request still running answers into no chat (its attempt is gone), so it needs no abort.
     const chats = state.sessions[event.session];
@@ -189,6 +230,14 @@ machine.tab = function (state, saved, session, id) {
 // What `id`'s panel shows: its turns and the latest turn's status; null when it has no chat.
 machine.view = function (state, saved, session, id) {
     return current(state, saved, session, id);
+};
+
+// Whether `id` can start a session: it has an answered turn and neither runs nor promotes.
+machine.canPromote = function (state, saved, session, id) {
+    const c = current(state, saved, session, id);
+    return (
+        c != null && c.status.kind !== "running" && c.status.kind !== "promoting" && answered(c.turns).length > 0
+    );
 };
 
 module.exports = machine;
