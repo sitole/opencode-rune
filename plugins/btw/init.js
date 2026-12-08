@@ -1,8 +1,9 @@
 // Desktop's built-in BTW plugin (`packages/gui-plugins/src/btw`): `/btw <question>` asks the
-// session's model a one-shot side question (`POST /api/session/:id/generate`), without adding
-// to the conversation, and shows it in a tab of its own: the question as a prompt, Working while
-// it runs, then the answer as a reply, or why it failed with Retry. Each tab's chat is kept in
-// the session's store until the tab closes.
+// session's model a side question (`POST /api/session/:id/generate`), without adding to the
+// conversation, and shows it in a tab of its own: the question as a prompt, Working while it
+// runs, then the answer as a reply, or why it failed with Retry. The tab's composer asks
+// follow-ups with the thread so far. Each tab's chat is kept in the session's store until the
+// tab closes.
 
 const plugin = require("@opencode/plugin");
 const machine = require("./machine");
@@ -10,6 +11,7 @@ const panel = require("./panel");
 
 const INSTRUCTIONS =
     "The user is asking a quick side question about the conversation so far. Answer directly and concisely in markdown from what you already know. Do not call any tools and do not take any actions.";
+const FOLLOW_UP = "Continue the side-question conversation below.";
 
 module.exports = plugin.defineWindow((ctx) => {
     const I18n = ctx.GetService("I18n");
@@ -27,6 +29,31 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     // Ids handed out by this window, so two asks in one millisecond differ.
     let counter = 0;
+    function nextId(now) {
+        counter += 1;
+        return `${now.toString(16)}${counter.toString(16).padStart(4, "0")}`;
+    }
+
+    // Each open tab's follow-up composer, by `${session}\n${tab id}`, made as the tab first shows.
+    const composers = {};
+    function composer(session, id) {
+        const key = `${session}\n${id}`;
+        let c = composers[key];
+        if (c == null) {
+            const editor = ctx.CreateEditor("");
+            c = { editor, empty: true, changed: null };
+            // Send follows whether there is text, so only a change of that redraws.
+            c.changed = editor.Changed.Connect((text) => {
+                const empty = text.trim() === "";
+                if (empty !== c.empty) {
+                    c.empty = empty;
+                    refresh();
+                }
+            });
+            composers[key] = c;
+        }
+        return c;
+    }
 
     function saved(session) {
         const v = chats.Get(session);
@@ -55,12 +82,26 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
-    function generate(session, id, attempt, question) {
+    // The first question as Desktop sends it; a follow-up with the answered turns before it, since
+    // the generate endpoint keeps no thread of its own.
+    function promptOf(turns) {
+        const latest = turns[turns.length - 1].question;
+        if (turns.length === 1) {
+            return `${INSTRUCTIONS}\n\n${latest}`;
+        }
+        const exchange = turns
+            .slice(0, -1)
+            .map((t) => `User: ${t.question}\n\nAssistant: ${t.answer ?? ""}`)
+            .join("\n\n");
+        return `${INSTRUCTIONS}\n\n${FOLLOW_UP}\n\nPrevious exchange:\n${exchange}\n\nFollow-up question:\n${latest}`;
+    }
+
+    function generate(session, id, attempt, turns) {
         // No client deadline: the server ends a stalled request with the provider's timeouts and
         // answers it as a failure (`packages/gui-plugins/src/btw/model.ts`, `opencode#67674`).
         task.spawn(async () => {
             const res = await Server.RequestAsync("POST", `/api/session/${session}/generate`, {
-                prompt: `${INSTRUCTIONS}\n\n${question}`,
+                prompt: promptOf(turns),
             });
             if (!res.ok) {
                 const message = res.error ? res.error.trim() : null;
@@ -96,34 +137,17 @@ module.exports = plugin.defineWindow((ctx) => {
             refresh();
         }
         for (const effect of effects) {
-            if (effect.type === "persist-question") {
-                const info = effect.info;
+            if (effect.type === "persist-chat") {
                 update(session, (list) => {
-                    list.push({
-                        id: effect.id,
-                        question: info.question,
-                        agent: info.agent,
-                        model: info.model,
-                        created: info.created,
-                    });
+                    const at = list.findIndex((c) => c && c.id === effect.chat.id);
+                    if (at < 0) {
+                        list.push(effect.chat);
+                    } else {
+                        list[at] = effect.chat;
+                    }
                 });
             } else if (effect.type === "open-tab") {
                 Layout.OpenPanel("main", { instance: effect.id });
-            } else if (effect.type === "persist-answer") {
-                update(session, (list) => {
-                    for (const c of list) {
-                        if (c.id === effect.id) {
-                            c.answer = effect.answer;
-                            c.duration = effect.duration;
-                            if (effect.agent && effect.agent !== "") {
-                                c.agent = effect.agent;
-                            }
-                            if (effect.model) {
-                                c.model = effect.model;
-                            }
-                        }
-                    }
-                });
             } else if (effect.type === "delete-chat") {
                 update(session, (list) => {
                     for (let i = list.length - 1; i >= 0; i--) {
@@ -133,7 +157,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     }
                 });
             } else if (effect.type === "generate") {
-                generate(session, effect.id, effect.attempt, effect.question);
+                generate(session, effect.id, effect.attempt, effect.turns);
             }
         }
     }
@@ -173,6 +197,25 @@ module.exports = plugin.defineWindow((ctx) => {
                 model,
             });
         },
+        editor: (session, id) => composer(session, id).editor,
+        followUp: (session, id) => {
+            const chat = machine.view(state, saved(session), session, id);
+            const editor = composer(session, id).editor;
+            const question = editor.Text().trim();
+            if (chat == null || chat.status.kind === "running" || question === "") {
+                return;
+            }
+            const [, agent, model] = routed();
+            const now = System.Now();
+            editor.SetText("");
+            dispatch(session, {
+                type: "followed-up",
+                session,
+                id,
+                saved: machine.find(saved(session), id),
+                turn: { id: nextId(now), question, created: now, agent, model },
+            });
+        },
     };
 
     ctx.AddCommand({
@@ -197,8 +240,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return null;
             }
             const now = System.Now();
-            counter += 1;
-            const id = `${now.toString(16)}${counter.toString(16).padStart(4, "0")}`;
+            const id = nextId(now);
             dispatch(session.id, {
                 type: "asked",
                 session: session.id,
@@ -240,8 +282,13 @@ module.exports = plugin.defineWindow((ctx) => {
         label: (view, props) => panel.label(env, view, props),
         onClose: (props) => {
             if (props.instance) {
+                const key = `${props.sessionId}\n${props.instance}`;
                 delete env.copied[props.instance];
-                delete unread[`${props.sessionId}\n${props.instance}`];
+                delete unread[key];
+                if (composers[key]) {
+                    composers[key].changed.Disconnect();
+                    delete composers[key];
+                }
                 dispatch(props.sessionId, {
                     type: "removed",
                     session: props.sessionId,

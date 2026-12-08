@@ -5,9 +5,11 @@
   "error": "No se pudo responder esa pregunta",
   "error.empty": "El modelo respondió sin texto.",
   "error.timeout": "El modelo tardó demasiado en responder.",
+  "followUp.placeholder": "Haz una pregunta de seguimiento…",
   "modelVariant": "{{model}} ({{variant}})",
   "question.required": "Añade una pregunta después de /btw",
   "retry": "Reintentar",
+  "send": "Enviar",
   "tab.title": "/btw",
   "tab.unread": "Nueva respuesta"
 }

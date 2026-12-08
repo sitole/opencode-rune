@@ -1,6 +1,10 @@
-// The side questions of every session (`machine.ts`): one chat per tab, each asked once and
-// retried on demand. `step` takes an event and returns the effects to run against the server and
-// the session store; chats this window never touched are read from the store.
+// The side questions of every session (`machine.ts`): one chat per tab, a thread of turns asked one
+// after another, the latest retried on demand. `step` takes an event and returns the effects to run
+// against the server and the session store; chats this window never touched are read from the
+// store.
+//
+// A chat is `{ turns, status }`. Every turn but the latest has an answer; `status` is the latest
+// turn's: `idle` (answered, ready for a follow-up), `running` or `failed`.
 
 const machine = {};
 
@@ -23,13 +27,83 @@ function trim(s) {
     return (s || "").trim();
 }
 
+function turnOf(t) {
+    const turn = { id: t.id, question: t.question, created: t.created, agent: t.agent, model: t.model };
+    if (t.answer != null) {
+        turn.answer = t.answer;
+        turn.duration = t.duration;
+    }
+    return turn;
+}
+
+// A stored chat as `{ id, turns }`; builds before follow-ups stored one question with its answer.
+function normalize(s) {
+    if (s == null || typeof s !== "object") {
+        return null;
+    }
+    if (Array.isArray(s.turns)) {
+        const turns = s.turns.filter((t) => t && typeof t === "object" && typeof t.question === "string");
+        return turns.length > 0 ? { id: s.id, turns: turns.map(turnOf) } : null;
+    }
+    if (typeof s.question !== "string") {
+        return null;
+    }
+    return { id: s.id, turns: [turnOf({ ...s, id: s.id })] };
+}
+
+function find(saved, id) {
+    for (const s of saved) {
+        if (s && s.id === id) {
+            return normalize(s);
+        }
+    }
+    return null;
+}
+
+machine.find = find;
+
+// A stored chat as a live one: its latest turn without an answer was cut off by a reload.
+function restore(stored) {
+    const last = stored.turns[stored.turns.length - 1];
+    if (last.answer == null) {
+        return { turns: stored.turns, status: { kind: "failed", failure: { reason: "interrupted" } } };
+    }
+    // Builds before this machine stored a blank reply as the answer.
+    if (trim(last.answer) === "") {
+        const turns = [...stored.turns.slice(0, -1), turnOf({ ...last, answer: null })];
+        return { turns, status: { kind: "failed", failure: { reason: "empty" } } };
+    }
+    return { turns: stored.turns, status: { kind: "idle" } };
+}
+
+// The live chat `id`, else the stored one restored; null when it has neither.
+function current(state, saved, session, id) {
+    const c = live(state, session, id);
+    if (c) {
+        return c;
+    }
+    const s = find(saved || [], id);
+    return s ? restore(s) : null;
+}
+
 // The running chat of `attempt`, if it still is.
 function running(state, session, id, attempt) {
     const c = live(state, session, id);
     if (c && c.status.kind === "running" && c.status.attempt === attempt) {
-        return [c.info, c.status.started];
+        return c;
     }
-    return [null, 0];
+    return null;
+}
+
+function persist(id, turns) {
+    return { type: "persist-chat", chat: { id, turns } };
+}
+
+function start(state, session, id, turns, started) {
+    state.issued += 1;
+    const attempt = state.issued;
+    put(state, session, id, { turns, status: { kind: "running", attempt, started } });
+    return { type: "generate", id, attempt, turns };
 }
 
 machine.step = function (state, event) {
@@ -38,78 +112,57 @@ machine.step = function (state, event) {
         if (question === "" || live(state, event.session, event.id)) {
             return [];
         }
-        state.issued += 1;
-        const attempt = state.issued;
-        const info = { ...event.info, question };
-        put(state, event.session, event.id, {
-            info,
-            status: { kind: "running", attempt, started: info.created ?? 0 },
-        });
-        return [
-            { type: "persist-question", id: event.id, info },
-            { type: "open-tab", id: event.id },
-            { type: "generate", id: event.id, attempt, question },
-        ];
-    } else if (event.type === "retried") {
-        // A stored chat this window never asked (one restored after a reload) is retryable too.
-        const c = live(state, event.session, event.id);
-        let info;
-        if (c) {
-            if (c.status.kind !== "failed") {
-                return [];
-            }
-            info = { ...c.info };
-        } else if (event.saved && trim(event.saved.answer || "") === "") {
-            const s = event.saved;
-            info = { question: s.question, created: s.created, agent: s.agent, model: s.model };
-        } else {
+        const turns = [turnOf({ ...event.info, id: event.id, question })];
+        const generate = start(state, event.session, event.id, turns, event.info.created ?? 0);
+        return [persist(event.id, turns), { type: "open-tab", id: event.id }, generate];
+    } else if (event.type === "followed-up") {
+        const question = trim(event.turn.question);
+        const c = current(state, event.saved ? [event.saved] : [], event.session, event.id);
+        if (question === "" || c == null || c.status.kind === "running") {
             return [];
         }
-        state.issued += 1;
-        const attempt = state.issued;
-        if (event.agent && event.agent !== "") {
-            info.agent = event.agent;
+        // A follow-up after a failure takes the unanswered turn's place.
+        const kept = c.status.kind === "failed" ? c.turns.slice(0, -1) : c.turns;
+        const turns = [...kept, turnOf({ ...event.turn, question })];
+        const generate = start(state, event.session, event.id, turns, event.turn.created ?? 0);
+        return [persist(event.id, turns), generate];
+    } else if (event.type === "retried") {
+        // A stored chat this window never asked (one restored after a reload) is retryable too.
+        const c = current(state, event.saved ? [event.saved] : [], event.session, event.id);
+        if (c == null || c.status.kind !== "failed") {
+            return [];
         }
-        info.model = event.model ?? info.model;
-        put(state, event.session, event.id, {
-            info,
-            status: { kind: "running", attempt, started: event.now },
-        });
-        return [{ type: "generate", id: event.id, attempt, question: info.question }];
+        const last = { ...c.turns[c.turns.length - 1] };
+        if (event.agent && event.agent !== "") {
+            last.agent = event.agent;
+        }
+        last.model = event.model ?? last.model;
+        const turns = [...c.turns.slice(0, -1), last];
+        return [start(state, event.session, event.id, turns, event.now)];
     } else if (event.type === "succeeded") {
-        const [info, started] = running(state, event.session, event.id, event.attempt);
-        if (info == null) {
+        const c = running(state, event.session, event.id, event.attempt);
+        if (c == null) {
             return [];
         }
         const answer = trim(event.text);
         // A reply without visible text is a failure the user can retry, not an empty answer.
         if (answer === "") {
             put(state, event.session, event.id, {
-                info,
+                turns: c.turns,
                 status: { kind: "failed", failure: { reason: "empty" } },
             });
             return [];
         }
-        const duration = Math.max(event.now - started, 0);
-        put(state, event.session, event.id, {
-            info,
-            status: { kind: "answered", answer, duration },
-        });
-        return [
-            {
-                type: "persist-answer",
-                id: event.id,
-                answer,
-                duration,
-                agent: info.agent,
-                model: info.model,
-            },
-        ];
+        const duration = Math.max(event.now - c.status.started, 0);
+        const last = c.turns[c.turns.length - 1];
+        const turns = [...c.turns.slice(0, -1), { ...last, answer, duration }];
+        put(state, event.session, event.id, { turns, status: { kind: "idle" } });
+        return [persist(event.id, turns)];
     } else if (event.type === "failed") {
-        const [info] = running(state, event.session, event.id, event.attempt);
-        if (info) {
+        const c = running(state, event.session, event.id, event.attempt);
+        if (c) {
             put(state, event.session, event.id, {
-                info,
+                turns: c.turns,
                 status: { kind: "failed", failure: event.failure },
             });
         }
@@ -126,53 +179,16 @@ machine.step = function (state, event) {
     return [{ type: "delete-chat", id: event.id }];
 };
 
-function find(saved, id) {
-    for (const s of saved) {
-        if (s.id === id) {
-            return s;
-        }
-    }
-    return null;
-}
-
-machine.find = find;
-
-// The question `id`'s tab shows: the live chat's, else the stored one's; null when it has none.
+// The question `id`'s tab shows (its first turn's): the live chat's, else the stored one's; null
+// when it has none.
 machine.tab = function (state, saved, session, id) {
-    const c = live(state, session, id);
-    if (c) {
-        return c.info.question;
-    }
-    const s = find(saved, id);
-    return s ? s.question : null;
+    const c = current(state, saved, session, id);
+    return c ? c.turns[0].question : null;
 };
 
-// What `id`'s panel shows, with what the chat was asked with.
+// What `id`'s panel shows: its turns and the latest turn's status; null when it has no chat.
 machine.view = function (state, saved, session, id) {
-    const c = live(state, session, id);
-    if (c) {
-        const st = c.status;
-        if (st.kind === "running") {
-            return [{ kind: "running" }, c.info];
-        } else if (st.kind === "failed") {
-            return [{ kind: "failed", failure: st.failure }, c.info];
-        }
-        return [{ kind: "answered", answer: st.answer, duration: st.duration }, c.info];
-    }
-    const s = find(saved, id);
-    if (s == null) {
-        return [{ kind: "missing" }, null];
-    }
-    const info = { question: s.question, created: s.created, agent: s.agent, model: s.model };
-    if (s.answer == null) {
-        return [{ kind: "failed", failure: { reason: "interrupted" } }, info];
-    }
-    const answer = trim(s.answer);
-    // Builds before this machine stored a blank reply as the answer.
-    if (answer === "") {
-        return [{ kind: "failed", failure: { reason: "empty" } }, info];
-    }
-    return [{ kind: "answered", answer, duration: s.duration }, info];
+    return current(state, saved, session, id);
 };
 
 module.exports = machine;

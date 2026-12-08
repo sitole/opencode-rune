@@ -1,6 +1,7 @@
-// A side question's tab (`panel.tsx`): the question as a prompt with its agent, model and time,
-// then Working while it runs, the answer as a reply with Copy and its agent, model and duration,
-// or why it failed with Retry. Its label in the strip is the question beside the comment icon.
+// A side question's tab (`panel.tsx`): each turn's question as a prompt with its agent, model and
+// time, then its answer as a reply with Copy and its agent, model and duration; the latest turn
+// shows Working while it runs, or why it failed with Retry. A composer under the thread asks a
+// follow-up. Its label in the strip is the first question beside the comment icon.
 
 const ui = require("@opencode/ui");
 const machine = require("./machine");
@@ -91,16 +92,18 @@ const COPIED_S = 2;
 // Each mark's press, so a press again restarts its time.
 const presses = {};
 
-// Marks chat `id`'s `field` Copy as having copied `text` for `COPIED_S` (`createCopyFeedback`).
-function markCopied(env, id, field, text) {
+// Whether chat `id`'s Copy at `mark` (`${turn}:question` or `${turn}:answer`) shows it copied `text`.
+function isCopied(env, id, mark, text) {
+    const marks = env.copied[id];
+    return marks != null && marks[mark] === text;
+}
+
+// Marks chat `id`'s Copy at `mark` as having copied `text` for `COPIED_S` (`createCopyFeedback`).
+function markCopied(env, id, mark, text) {
     const m = env.copied[id] || {};
-    if (field === "question") {
-        m.question = text;
-    } else {
-        m.answer = text;
-    }
+    m[mark] = text;
     env.copied[id] = m;
-    const slot = `${id}/${field}`;
+    const slot = `${id}:${mark}`;
     const press = (presses[slot] ?? 0) + 1;
     presses[slot] = press;
     env.refresh();
@@ -109,11 +112,7 @@ function markCopied(env, id, field, text) {
         if (presses[slot] !== press || now == null) {
             return;
         }
-        if (field === "question") {
-            now.question = null;
-        } else {
-            now.answer = null;
-        }
+        delete now[mark];
         env.refresh();
     });
 }
@@ -196,8 +195,24 @@ const SCROLL = Object.freeze({
     grow: 1,
     minH: 0,
     scrollY: true,
+    stickBottom: true,
     align: "center",
 });
+// Space between one turn's answer and the next question.
+const TURN_GAP = 32;
+const COMPOSER = Object.freeze({ key: "btw-composer", w: "full", align: "center" });
+const COMPOSER_BAR = Object.freeze({
+    key: "btw-composer-bar",
+    w: "full",
+    maxW: SESSION_W,
+    px: 24,
+    py: 12,
+    gap: 8,
+    align: "end",
+});
+const COMPOSER_ACTIONS = Object.freeze({ key: "btw-composer-actions", gap: 8, align: "center" });
+// The field grows with its lines up to about eight, then scrolls.
+const FIELD_MAX_H = 180;
 const CONTENT = Object.freeze({ key: "btw-content", w: "full", maxW: SESSION_W, px: 24, pt: 24, pb: 32 });
 const WORKING = Object.freeze({ key: "btw-working", role: "status", h: 36, pt: 12, align: "center" });
 const WORKING_TEXT = Object.freeze({ size: 13, weight: "medium", lineHeight: 16 });
@@ -208,10 +223,8 @@ function meta(words, truncate) {
 
 // The question (`user-message`): its bubble at the end, and under it, while hovered, its agent,
 // model and time with Copy message.
-function prompt(env, view, id, info, agent, model, stamp) {
+function prompt(env, view, id, n, question, agent, model, stamp, copied) {
     const I18n = env.I18n;
-    const marks = env.copied[id];
-    const copied = marks != null && marks.question === info.question;
     const parts = [];
     for (const s of [agent, model]) {
         if (s !== "") {
@@ -230,10 +243,9 @@ function prompt(env, view, id, info, agent, model, stamp) {
         line.push(meta(stamp));
     }
     const tip = I18n.T(copied ? "copied" : "copyMessage");
-    const question = info.question;
     // Column container lets wrapped text constrain along the cross axis (matching
     // `session-view`'s `user_bubble`), whereas a `row` keeps non-shrinking text on one line.
-    return ui.col(PROMPT, { key: `btw-prompt-${id}` }, [
+    return ui.col(PROMPT, { key: `btw-prompt-${id}-${n}` }, [
         ui.row(PROMPT_ROW, [
             ui.row(BUBBLE_SLOT, [
                 ui.col(BUBBLE, [ui.text(question, QUESTION)]),
@@ -243,12 +255,12 @@ function prompt(env, view, id, info, agent, model, stamp) {
             ui.spacer(),
             ui.row(PROMPT_META, line),
             copyButton(
-                "btw-copy-question",
+                `btw-copy-question-${n}`,
                 copied,
                 tip,
                 () => {
                     env.System.CopyText(question);
-                    markCopied(env, id, "question", question);
+                    markCopied(env, id, `${n}:question`, question);
                 }
             ),
         ]),
@@ -257,10 +269,8 @@ function prompt(env, view, id, info, agent, model, stamp) {
 
 // The answer (`text-part`): Markdown at 14, and under it, while hovered, Copy answer with its
 // agent, model and duration.
-function answered(env, view, id, answer, agent, model, duration) {
+function answered(env, view, id, n, answer, agent, model, duration, copied) {
     const I18n = env.I18n;
-    const marks = env.copied[id];
-    const copied = marks != null && marks.answer === answer;
     let dur = "";
     if (duration != null && duration >= 0) {
         const total = Math.round(duration / 1000);
@@ -281,12 +291,12 @@ function answered(env, view, id, answer, agent, model, duration) {
     const footer = [
         ui.box(ANSWER_COPY, [
             copyButton(
-                "btw-copy-answer",
+                `btw-copy-answer-${n}`,
                 copied,
                 I18n.T(copied ? "copied" : "copy"),
                 () => {
                     env.System.CopyText(answer);
-                    markCopied(env, id, "answer", answer);
+                    markCopied(env, id, `${n}:answer`, answer);
                 }
             ),
         ]),
@@ -333,45 +343,88 @@ function failed(env, view, session, id, failure) {
     ]);
 }
 
+// One turn: its question, then its answer, or for the latest turn Working or why it failed.
+function turn(env, view, session, id, chat, n, look) {
+    const t = chat.turns[n];
+    const latest = n === chat.turns.length - 1;
+    const agent = capitalize(t.agent);
+    const model = modelLabel(env, t.model);
+    const stamp = t.created != null ? env.I18n.Date(t.created, "time") : "";
+    // The question and the answer are each built again only when what they show changes:
+    // copying one keeps the other.
+    const asked = isCopied(env, id, `${n}:question`, t.question);
+    const parts = [
+        view.Memo(`btw-prompt-${id}-${n}`, `${t.question}:${agent}:${model}:${stamp}:${asked}:${look}`, () => {
+            return prompt(env, view, id, n, t.question, agent, model, stamp, asked);
+        }),
+    ];
+    if (t.answer != null) {
+        const took = isCopied(env, id, `${n}:answer`, t.answer);
+        parts.push(
+            view.Memo(`btw-answer-${id}-${n}`, `${t.answer}:${agent}:${model}:${t.duration}:${took}:${look}`, () => {
+                return answered(env, view, id, n, t.answer, agent, model, t.duration, took);
+            })
+        );
+    } else if (latest && chat.status.kind === "running") {
+        parts.push(ui.row(WORKING, [ui.shimmer(env.I18n.T("working"), WORKING_TEXT)]));
+    } else if (latest && chat.status.kind === "failed") {
+        parts.push(failed(env, view, session, id, chat.status.failure));
+    }
+    return ui.col({ key: `btw-turn-${n}`, w: "full", mt: n === 0 ? 0 : TURN_GAP }, parts);
+}
+
+// The follow-up composer under the thread: a field that grows, and Send beside it.
+function composer(env, session, id, chat) {
+    const editor = env.editor(session, id);
+    const busy = chat.status.kind === "running";
+    const send = () => {
+        env.followUp(session, id);
+    };
+    return ui.col(COMPOSER, [
+        ui.divider({ key: "btw-composer-rule" }),
+        ui.row(COMPOSER_BAR, [
+            ui.field({
+                key: "btw-follow-up",
+                editor,
+                multiline: true,
+                placeholder: env.I18n.T("followUp.placeholder"),
+                label: env.I18n.T("followUp.placeholder"),
+                grow: 1,
+                minW: 0,
+                maxH: FIELD_MAX_H,
+                onSubmit: send,
+            }),
+            ui.row(COMPOSER_ACTIONS, [
+                ui.button({
+                    key: "btw-send",
+                    text: env.I18n.T("send"),
+                    variant: "primary",
+                    size: "small",
+                    disabled: busy || editor.Text().trim() === "",
+                    onPress: send,
+                }),
+            ]),
+        ]),
+    ]);
+}
+
 panel.render = function (env, view, props) {
     const session = props.sessionId;
     const id = props.instance ?? "";
-    const [phase, info] = machine.view(env.state, env.saved(session), session, id);
+    const chat = machine.view(env.state, env.saved(session), session, id);
     const body = [];
-    if (info && phase.kind !== "missing") {
-        const agent = capitalize(info.agent);
-        const model = modelLabel(env, info.model);
-        const stamp = info.created != null ? env.I18n.Date(info.created, "time") : "";
+    const children = [];
+    if (chat) {
         const look = `${env.Theme.Current().id}:${env.Theme.IsDark()}:${env.I18n.Locale().id}`;
-        const marks = env.copied[id];
-        // The question and the answer are each built again only when what they show changes:
-        // copying one keeps the other.
-        const asked = marks != null && marks.question === info.question;
-        body.push(
-            view.Memo(`btw-prompt-${id}`, `${info.question}:${agent}:${model}:${stamp}:${asked}:${look}`, () => {
-                return prompt(env, view, id, info, agent, model, stamp);
-            })
-        );
-        if (phase.kind === "running") {
-            body.push(ui.row(WORKING, [ui.shimmer(env.I18n.T("working"), WORKING_TEXT)]));
-        } else if (phase.kind === "failed") {
-            body.push(failed(env, view, session, id, phase.failure));
-        } else if (phase.kind === "answered") {
-            const answer = phase.answer;
-            const duration = phase.duration;
-            const took = marks != null && marks.answer === answer;
-            body.push(
-                view.Memo(`btw-answer-${id}`, `${answer}:${agent}:${model}:${duration}:${took}:${look}`, () => {
-                    return answered(env, view, id, answer, agent, model, duration);
-                })
-            );
+        for (let n = 0; n < chat.turns.length; n++) {
+            body.push(turn(env, view, session, id, chat, n, look));
         }
     }
-    return ui.col(PANEL, [
-        ui.col(SCROLL, [
-            ui.col(CONTENT, body),
-        ]),
-    ]);
+    children.push(ui.col(SCROLL, [ui.col(CONTENT, body)]));
+    if (chat) {
+        children.push(composer(env, session, id, chat));
+    }
+    return ui.col(PANEL, children);
 };
 
 module.exports = panel;

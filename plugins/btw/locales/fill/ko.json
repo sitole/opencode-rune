@@ -5,9 +5,11 @@
   "error": "해당 질문에 답변할 수 없습니다",
   "error.empty": "모델이 텍스트 없이 응답했습니다.",
   "error.timeout": "모델 응답 시간이 너무 오래 걸렸습니다.",
+  "followUp.placeholder": "후속 질문하기…",
   "modelVariant": "{{model}} ({{variant}})",
   "question.required": "/btw 뒤에 질문을 추가하세요",
   "retry": "재시도",
+  "send": "보내기",
   "tab.title": "/btw",
   "tab.unread": "새 답변"
 }

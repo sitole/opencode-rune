@@ -5,9 +5,11 @@
   "error": "Diese Frage konnte nicht beantwortet werden",
   "error.empty": "Das Modell hat ohne Text geantwortet.",
   "error.timeout": "Das Modell hat zu lange für die Antwort gebraucht.",
+  "followUp.placeholder": "Folgefrage stellen…",
   "modelVariant": "{{model}} ({{variant}})",
   "question.required": "Fügen Sie nach /btw eine Frage hinzu",
   "retry": "Erneut versuchen",
+  "send": "Senden",
   "tab.title": "/btw",
   "tab.unread": "Neue Antwort"
 }

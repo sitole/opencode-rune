@@ -5,9 +5,11 @@
   "error": "לא ניתן היה לענות על השאלה הזו",
   "error.empty": "המודל השיב בלי טקסט.",
   "error.timeout": "המודל לא השיב בזמן.",
+  "followUp.placeholder": "שאלו שאלת המשך…",
   "modelVariant": "⁨{{model}}⁩ (⁨{{variant}}⁩)",
   "question.required": "הוסף שאלה אחרי /btw",
   "retry": "ניסיון חוזר",
+  "send": "שליחה",
   "tab.title": "/btw",
   "tab.unread": "תשובה חדשה"
 }
