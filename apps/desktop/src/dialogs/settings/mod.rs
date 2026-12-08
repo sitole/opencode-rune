@@ -515,6 +515,17 @@ impl SettingsHost for App {
             };
             out.push(make_server_entry(key, c.rec.name.clone(), ServerKind::Plugin(info), None, Some(stage)));
         }
+        // The app's own server stays listed while it's turned off, so it can be turned on again.
+        if crate::servers::local::disabled() && !out.iter().any(|e| e.key.is_sidecar()) {
+            let own = make_server_entry(
+                ServerKey::sidecar(),
+                opencode_i18n::t!("server.thisComputer").to_owned(),
+                ServerKind::Own { address: String::new() },
+                None,
+                Some(Some(PluginStage::Stopped)),
+            );
+            out.insert(0, own);
+        }
         out
     }
 
@@ -565,6 +576,18 @@ impl SettingsHost for App {
 
     fn set_server_hidden(&mut self, key: &ServerKey, hidden: bool, tx: &mut Tx) {
         self.set_server_hidden_tx(key, hidden, tx);
+    }
+
+    fn local_server_disabled(&self) -> bool {
+        crate::servers::local::disabled()
+    }
+
+    fn local_server_toggleable(&self) -> bool {
+        crate::servers::local::toggleable()
+    }
+
+    fn set_local_server_enabled(&mut self, enabled: bool, tx: &mut Tx) {
+        crate::servers::local::set_enabled(self, enabled, tx);
     }
 
     fn server_add_menu_items(&self) -> Vec<(String, String)> {

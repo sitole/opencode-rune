@@ -83,14 +83,14 @@ impl ConnectHost for App {
         use opencode_kit::servers::loopback_origin;
         use opencode_servers::ServerConn;
         let key = crate::servers::runtime::active(self);
-        if key.is_sidecar() {
+        if key.is_sidecar() && crate::servers::local::own_on_this_machine() {
             return AuthHost::Local;
         }
         let Some(entry) = crate::servers::registry::list(self).into_iter().find(|e| &e.key() == key) else {
             return AuthHost::Remote(crate::servers::runtime::label(key));
         };
         match &entry.conn {
-            ServerConn::Sidecar { .. } => AuthHost::Local,
+            ServerConn::Sidecar { .. } if entry.conn.local(None) => AuthHost::Local,
             ServerConn::Http { http, .. } if loopback_origin(&http.url).is_some() => AuthHost::Local,
             conn => AuthHost::Remote(crate::servers::registry::label(conn)),
         }

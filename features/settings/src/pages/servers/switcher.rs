@@ -18,7 +18,7 @@ use crate::host::SettingsHost;
 /// The trigger; nothing with one server.
 #[allow(deprecated)]
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> Option<El> {
-    if inventory::list(s).len() < 2 {
+    if inventory::usable(s).len() < 2 {
         return None;
     }
     let selected = inventory::selected(s);
@@ -60,7 +60,7 @@ fn popup_indicator(ind: Indicator) -> PopupIndicator {
 }
 
 fn build_switcher_menu(s: &dyn SettingsHost) -> Menu {
-    let servers = inventory::list(s);
+    let servers = inventory::usable(s);
     let current = inventory::selected(s).key;
     let this_computer = t!("server.thisComputer");
     let items = servers.iter().map(|x| {

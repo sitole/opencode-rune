@@ -25,18 +25,22 @@ impl Entry {
     }
 }
 
-/// The registry in Desktop's order (`resolveServerList`): the app's own server first, then the
-/// servers added by address, then the plugins'. A run without a server (a fixture, a story) lists
-/// only its own.
+/// The registry in Desktop's order (`resolveServerList`): the app's own server first, unless the
+/// local server is turned off (`servers::local`), then the servers added by address, then the
+/// plugins'. A run without a server (a fixture, a story) lists only its own.
 pub fn list(s: &App) -> Vec<Entry> {
-    let own = crate::servers::runtime::own_server();
-    let own_base = own.as_ref().map(|o| o.base.clone()).unwrap_or_else(|| s.server_base().to_owned());
-    let mut own_http = HttpBase::new(&own_base);
-    if let Some(auth) = own.as_ref().and_then(|o| o.auth_header()) {
-        own_http = own_http.with_password(auth);
+    let live = s.live();
+    let mut out = Vec::new();
+    if !live || crate::servers::local::enabled() {
+        let own = crate::servers::runtime::own_server();
+        let own_base = own.as_ref().map(|o| o.base.clone()).unwrap_or_else(|| s.server_base().to_owned());
+        let mut own_http = HttpBase::new(&own_base);
+        if let Some(auth) = own.as_ref().and_then(|o| o.auth_header()) {
+            own_http = own_http.with_password(auth);
+        }
+        out.push(Entry { conn: ServerConn::Sidecar { http: own_http, display_name: None, label: None }, name: String::new() });
     }
-    let mut out = vec![Entry { conn: ServerConn::Sidecar { http: own_http, display_name: None, label: None }, name: String::new() }];
-    if own.is_none() {
+    if !live {
         return out;
     }
     for x in crate::servers::list() {
@@ -96,15 +100,21 @@ pub fn can_hide(s: &App, key: &ServerKey) -> bool {
 }
 
 /// What lists call `conn` (`servers.label`): its own name; the app's own server by the hostname it
-/// last reported, else "This computer"; another by its address.
+/// last reported, else "This computer" (its address when it is another machine's, `--server
+/// https://…`); another by its address.
 pub fn label(conn: &ServerConn) -> String {
     let hostname = conn.builtin().then(|| crate::servers::health::hostname(&conn.key())).flatten();
-    server_label(conn, conn.builtin(), hostname.as_deref(), opencode_i18n::t!("server.thisComputer"))
+    server_label(conn, this_computer(conn) || hostname.is_some(), hostname.as_deref(), opencode_i18n::t!("server.thisComputer"))
 }
 
 /// "This computer" beside the app's own server, unless its name says it (`servers.hint`).
 pub fn hint(conn: &ServerConn) -> Option<String> {
-    server_hint(conn.builtin(), &label(conn), opencode_i18n::t!("server.thisComputer"))
+    server_hint(this_computer(conn), &label(conn), opencode_i18n::t!("server.thisComputer"))
+}
+
+/// `conn` is the app's own server on this machine.
+fn this_computer(conn: &ServerConn) -> bool {
+    conn.builtin() && crate::servers::local::own_on_this_machine()
 }
 
 /// `label` for the server keyed `key`.

@@ -66,15 +66,16 @@ impl ServerConn {
         matches!(self, ServerConn::Plugin { managed: true, .. })
     }
 
-    /// `ServerConnection.local(conn, ownUrl)` (`registry.tsx:216-227`): the sidecar, or an HTTP
-    /// server on the same loopback port as the app's own. Other loopback ports may be a WSL
-    /// server, a tunnel or a container with its own filesystem, so they aren't.
+    /// `ServerConnection.local(conn, ownUrl)` (`registry.tsx:216-227`): the sidecar on a loopback
+    /// address, or an HTTP server on the same loopback port as the app's own. Other loopback
+    /// ports may be a WSL server, a tunnel or a container with its own filesystem, so they
+    /// aren't. A sidecar given another machine's address (`--server https://…`) isn't either.
     pub fn local(&self, own_url: Option<&str>) -> bool {
-        if self.builtin() {
-            return true;
+        match (self, own_url) {
+            (ServerConn::Sidecar { http, .. }, _) => loopback_origin(&http.url).is_some(),
+            (ServerConn::Http { http, .. }, Some(own)) => loopback_origin(&http.url).is_some_and(|origin| Some(origin) == loopback_origin(own)),
+            _ => false,
         }
-        let (ServerConn::Http { http, .. }, Some(own)) = (self, own_url) else { return false };
-        loopback_origin(&http.url).is_some_and(|origin| Some(origin) == loopback_origin(own))
     }
 
     /// `serverCredentials` (`runtime/server/machine.ts:96-103`).

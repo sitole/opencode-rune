@@ -6,6 +6,7 @@ use rune_kit::{ScrollBar, ScrollBarStyle};
 pub(crate) mod fold;
 pub(crate) mod browse;
 pub(crate) mod list;
+mod no_server;
 pub(crate) mod projects;
 mod search;
 mod servers;
@@ -92,7 +93,7 @@ pub(crate) fn home(s: &App, p: &Pal, [panel_w, panel_h]: [f32; 2], window: [f32;
     // with several servers, Home lists them.
     let sidecar_auth = crate::servers::health::is_unauthorized(&opencode_kit::servers::ServerKey::sidecar());
     if crate::launch::offline(s) && !servers::grouped(s) && !sidecar_auth {
-        return no_server_home(s, p);
+        return no_server::view(s, p);
     }
     let selected = s.home_selected();
     let panel = if panel_w > 0.0 { panel_w } else { 1280.0 / s.zoom.max(1e-3) - s.sidebar_shown_w() - 16.0 };
@@ -600,95 +601,6 @@ fn location(s: &App, p: &Pal, ses: &SessionInfo, labels_w: f32, show: bool, inst
 /// row's hover and selection.
 pub(super) fn avatar(s: &App, p: &Pal, project: Option<&model::Project>, name: &str, open: bool, unread: bool) -> El {
     crate::icons::session_avatar(s, p, project, name, open, unread).key("avatar")
-}
-/// `--service` writes the server's address and password to `service.json`, where the app finds them;
-/// a plain `opencode serve` (2.x) makes up a password the app can't know, and shows Signed out.
-const SERVE_CMD: &str = "opencode serve --service";
-
-fn no_server_home(s: &App, p: &Pal) -> El {
-    let addr = match (&s.launch.story_addr, &*s.source) {
-        (Some(a), _) => a.as_str(),
-        (None, crate::Source::Live { server, .. }) => server.base.as_str(),
-        (None, crate::Source::Fixture) => opencode_kit::client::DEFAULT_SERVER,
-    };
-    // Only the local default is a server to start; any other address is one to reach.
-    let local = addr == opencode_kit::client::DEFAULT_SERVER;
-    let checking = crate::launch::checking(s);
-    let copy_key = "no-server-copy";
-    let cmd_row = row()
-        .key("no-server-cmd")
-        .w_full()
-        .h(36.0)
-        .pl(12.0)
-        .pr(6.0)
-        .gap(8.0)
-        .center_y()
-        .radius(6.0)
-        .fill(p.bg_base)
-        .box_shadow(Pal::ring_out(p.ring))
-        .child(text(SERVE_CMD).font(CODE).color(p.text).grow(1.0).shrink().truncate_fade())
-        .child(
-            row()
-                .key(copy_key)
-                .role("button")
-                .label_static(t!("rune.home.noServer.copyCommand"))
-                .help(t!("rune.home.noServer.copyCommand"))
-                .size(24.0, 24.0)
-                .center()
-                .radius(4.0)
-                .hover(p.hover)
-                .press(p.pressed)
-                .hover_motion(INSTANT, INSTANT)
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    tx.copy(SERVE_CMD);
-                    s.mark_copied(copy_key, tx);
-                })
-                .child(crate::copied::glyph(s, copy_key, 14.0, p.icon_muted)),
-        );
-
-    let mut retry = row()
-        .key("no-server-retry")
-        .role("button")
-        .label(if checking { t!("rune.home.noServer.checking") } else { t!("rune.home.noServer.retry") })
-        .h(30.0)
-        .px(12.0)
-        .center()
-        .radius(6.0)
-        .fill(p.bg_base)
-        .box_shadow(Pal::ring_out(p.ring))
-        .hover(if checking { p.bg_base } else { p.hover })
-        .hover_motion(INSTANT, INSTANT)
-        .child(text(if checking { t!("error.page.action.checking") } else { t!("rune.home.noServer.retryShort") }).font(UI_MED).color(if checking { p.faint } else { p.text }));
-    if !checking {
-        retry = retry.press(p.pressed).on_press_tx(|s: &mut App, tx: &mut Tx| crate::launch::retry(s, tx));
-    }
-
-    let card = col()
-        .key("no-server")
-        .w_full()
-        .max_w(460.0)
-        .padding(20.0)
-        .gap(14.0)
-        .radius(10.0)
-        .fill(p.layer2)
-        .box_shadow(Pal::ring_out(p.ring))
-        .child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(text(if local { t!("rune.home.noServer.title") } else { t!("rune.home.noServer.remoteTitle") }).font(H2).color(p.text))
-                .child(
-                    text(if local { t!("rune.home.noServer.description").to_owned() } else { t!("rune.home.noServer.remoteDescription", address = addr) })
-                        .font(PROMPT)
-                        .color(p.muted)
-                        .wrap(),
-                ),
-        )
-        .children(local.then_some(cmd_row))
-        .child(row().w_full().child(retry));
-
-    // `connect-server`: a plain `overflow: auto` box's bar (`servers/connect/screen.css:5-7`).
-    session_view::scroller::scroller("home").build::<App>(p, col().grow(1.0).w_full().clip_soft(0.0), col().key("home-content").w_full().center().px(24.0).pt(96.0).child(card))
 }
 
 mod no_server_story {

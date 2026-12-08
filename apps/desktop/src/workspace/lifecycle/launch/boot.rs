@@ -369,7 +369,7 @@ static HEAD: std::sync::Mutex<Option<Head>> = std::sync::Mutex::new(None);
 #[cfg(not(target_arch = "wasm32"))]
 pub fn head_start() {
     // As `App::load` decides a live window, and `spawn_probe_waking` that it discovers its server.
-    if crate::arg("--server").is_some() || crate::arg("--fixture").is_some() || crate::demo::requested() {
+    if crate::arg("--server").is_some() || crate::arg("--fixture").is_some() || crate::demo::requested() || !crate::servers::local::enabled() {
         return;
     }
     let (reached, reach) = std::sync::mpsc::channel();

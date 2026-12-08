@@ -222,7 +222,9 @@ pub fn poll(s: &App, tx: &mut Tx) -> bool {
             }
             Answer::Probe { key, attempt, result, discovered } => (key, attempt, result, discovered),
         };
+        // A probe of the local server that was turned off while it ran moves nothing.
         if let Some(actual) = discovered
+            && super::local::enabled()
             && crate::servers::runtime::own_server()
                 .as_ref()
                 .is_none_or(|o| o.base != actual.base || o.auth_header() != actual.auth_header())
@@ -376,7 +378,7 @@ fn probe_http(server: &opencode_kit::client::Server, conn: &ServerConn) -> Probe
 fn probe(s: &App, key: &ServerKey, attempt: Attempt) -> Option<ProbeResult> {
     let conn = HEALTH.with_borrow(|h| h.conns.get(key).cloned())?;
     let server = super::registry::server_for(&conn)?;
-    let discover_sidecar = key.is_sidecar() && crate::arg("--server").is_none();
+    let discover_sidecar = key.is_sidecar() && crate::arg("--server").is_none() && super::local::enabled();
     let wake = s.launch.inbox_wake.clone().or_else(|| (*s.waker).clone());
     let ask_home = HEALTH.with_borrow(|h| !h.homes.contains_key(key));
     let send = HEALTH.with_borrow(|h| h.answers.0.clone());

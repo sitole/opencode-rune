@@ -146,6 +146,9 @@ pub struct Settings {
     pub spellcheck: bool,
     /// Keep background service running after quit (`keep-running.ts`, opencode#66499); default true.
     pub keep_service_running: bool,
+    /// Run the app's own local server ("This computer") beside the added servers (Settings ›
+    /// Servers' Disable local server); default true.
+    pub local_server_enabled: bool,
     /// First-quit background-service notice answered/skipped (`background-notice-machine.ts`).
     pub background_notice_shown: bool,
     /// The dictionaries a text field's Spellcheck Languages menu chose (Desktop's
@@ -227,6 +230,7 @@ impl Default for Settings {
             pinch_zoom: false,
             spellcheck: true,
             keep_service_running: true,
+            local_server_enabled: true,
             background_notice_shown: false,
             spellcheck_languages: Vec::new(),
             // The Review plugin's store starts wrapping (`gui-plugins/src/review/index.ts:46-48`).
@@ -254,6 +258,7 @@ impl Settings {
         let mut v = self.to_json_base();
         if let Some(m) = v.as_object_mut() {
             m.insert("keepServiceRunning".into(), json!(self.keep_service_running));
+            m.insert("localServerEnabled".into(), json!(self.local_server_enabled));
             m.insert("backgroundNoticeShown".into(), json!(self.background_notice_shown));
             if let Some(on) = self.tab_groups { m.insert("tabGroups".into(), json!(on)); }
         if let Some(on) = self.question_composer { m.insert("questionComposer".into(), json!(on)); }
@@ -400,6 +405,7 @@ impl Settings {
             pinch_zoom: v["pinchZoom"].as_bool().unwrap_or(d.pinch_zoom),
             spellcheck: v["spellcheck"].as_bool().unwrap_or(d.spellcheck),
             keep_service_running: v["keepServiceRunning"].as_bool().unwrap_or(d.keep_service_running),
+            local_server_enabled: v["localServerEnabled"].as_bool().unwrap_or(d.local_server_enabled),
             background_notice_shown: v["backgroundNoticeShown"].as_bool().unwrap_or(d.background_notice_shown),
             mobile_diff_wrap: v["mobileDiffWrap"].as_bool().unwrap_or(d.mobile_diff_wrap),
             mobile_titlebar: TitlebarPosition::parse(v["mobileTitlebarPosition"].as_str()),

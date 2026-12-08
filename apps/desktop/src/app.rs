@@ -383,9 +383,14 @@ impl App {
     }
 
     pub(crate) fn load_live(&mut self, server: Server, fallback_fixture: bool) -> bool {
+        // Before the window binds its server: the saved Disable local server setting decides
+        // whether it starts on the app's own (`servers::local`).
+        let loaded_settings = settings::load();
+        servers::local::sync_setting(loaded_settings.local_server_enabled);
+        let local = servers::local::enabled();
         // A headless snapshot reads the server now; a window reads it and probes after its first frame.
         let deferred = launch::deferred();
-        let first = if deferred {
+        let first = if deferred || !local {
             None
         } else {
             match launch::First::fetch(&server) {
@@ -410,7 +415,7 @@ impl App {
             let saved_tabs = doc.tabs.as_ref().map(|list| list.iter().map(|t| Tab::from_doc(t, doc.info(&t.key()))).collect());
             self.kernel.slots.get_mut(&restore::RESTORE).unread_tabs = doc.unread_tabs.clone();
             // Desktop's tabs come into a fresh profile's first window only.
-            let beta = self.window.fresh && server.base == DEFAULT_SERVER;
+            let beta = local && self.window.fresh && server.base == DEFAULT_SERVER;
             match saved_tabs.or_else(|| (beta && !deferred).then(tabs::from_beta).flatten()) {
                 Some(tabs) => *self.tabs = tabs,
                 None if deferred => self.launch.set_phase(ServerKey::SIDECAR, launch::Phase::Waiting { beta_tabs: beta, fallback_fixture }),
@@ -420,6 +425,11 @@ impl App {
         if deferred && self.launch.phase(ServerKey::SIDECAR).is_none() {
             self.launch.set_phase(ServerKey::SIDECAR, launch::Phase::Waiting { beta_tabs: false, fallback_fixture });
         }
+        // Without the local server nothing probes for it: Home shows the window's other servers,
+        // or the card to add one.
+        if !local {
+            self.launch.set_phase(ServerKey::SIDECAR, launch::Phase::Unlisted);
+        }
         if let Some(first) = first {
             self.apply_first(first);
             // Read before the source goes live: this client's used projects, none on a fresh profile.
@@ -428,7 +438,7 @@ impl App {
         if let Some(z) = tabs::load_zoom() {
             *self.zoom = z.clamp(shortcuts::ZOOM_MIN, shortcuts::ZOOM_MAX);
         }
-        *self.settings = settings::load();
+        *self.settings = loaded_settings;
         crate::background_notice::sync_keep_running(self.settings.keep_service_running);
         *self.layout = layout_state::Shell::at_rest(self.settings.effective_tab_layout());
         tabs::pins::restore(self);
@@ -456,10 +466,11 @@ impl App {
         *self.fixture_run.base_ms = wall_ms();
         *self.now_ms = *self.fixture_run.base_ms;
         let allow_send = !flag("--read-only") && attended();
+        let server = if local { server } else { servers::runtime::offline_server(&ServerKey::sidecar()) };
         *self.source = Source::Live { server, requests: None, writes: None, allow_send };
         self.open_outbox();
         // A window whose server answers after its first frame lists what that server last listed.
-        if deferred {
+        if deferred && local {
             let _ = launch::saved_list::restore(self);
             launch::saved_catalog::restore(self);
             launch::saved_gutters::restore(self);

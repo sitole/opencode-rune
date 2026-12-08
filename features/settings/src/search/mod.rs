@@ -209,7 +209,7 @@ pub fn index(s: &dyn SettingsHost) -> Vec<Entry> {
     };
     // A server's own rows are indexed only for the server its pages show, while they can load
     // (`canIndexServerSettings`).
-    let servers = pages::servers::inventory::list(s);
+    let servers = pages::servers::inventory::usable(s);
     let selected = servers
         .iter()
         .find(|x| x.key == s.settings_pages().server.key)

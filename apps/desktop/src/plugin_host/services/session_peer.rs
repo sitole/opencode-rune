@@ -166,7 +166,7 @@ pub(super) fn server_endpoint_value(
     let Some(url) = sanitize_endpoint_url(raw_url) else {
         return Ok(Val::NULL);
     };
-    let same_machine = target.is_sidecar()
+    let same_machine = (target.is_sidecar() && crate::servers::local::own_on_this_machine())
         || reg.as_ref().is_some_and(|e| e.conn.local(own_url))
         || live.as_ref().is_some_and(|s| s.is_local());
     let key_str = server_id(&target);
@@ -340,7 +340,7 @@ pub(super) fn build_servers(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> J
             type ListedServer =
                 (String, String, Option<String>, &'static str, bool, bool, Option<String>);
             let listed: Vec<ListedServer> =
-                crate::settings::pages::servers::inventory::list(app)
+                crate::settings::pages::servers::inventory::usable(app)
                     .into_iter()
                     .filter(|x| {
                         !matches!(
@@ -358,7 +358,7 @@ pub(super) fn build_servers(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> J
                             Kind::Plugin(rec) if !rec.label.is_empty() => Some(rec.label.clone()),
                             _ => None,
                         };
-                        let local = x.key.is_sidecar()
+                        let local = (x.key.is_sidecar() && crate::servers::local::own_on_this_machine())
                             || x.connection.as_ref().is_some_and(|c| c.local(own.as_deref()));
                         let version = opencode_servers::health::version(x.health.as_ref())
                             .map(str::to_owned);

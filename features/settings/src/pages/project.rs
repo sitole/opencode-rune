@@ -238,7 +238,7 @@ fn general<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, x: &Project) -
     let name = super::projects::name(x);
     let folder = super::projects::folder_name(&x.directory);
     let failed = |f: Field| st.failed.contains(&f);
-    let all_servers = super::servers::inventory::list(s);
+    let all_servers = super::servers::inventory::usable(s);
     let server_link = (all_servers.len() > 1).then(|| {
         let server_name = super::servers::inventory::selected(s).name;
         col()

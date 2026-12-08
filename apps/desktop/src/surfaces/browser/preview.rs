@@ -100,9 +100,9 @@ impl App {
             && let Some(key) = crate::servers::runtime::session_server_key(self, id)
                 .or_else(|| crate::surfaces::browser::rpc::server_for_session(self, id))
         {
-            return key.is_sidecar();
+            return key.is_sidecar() && crate::servers::local::own_on_this_machine();
         }
-        crate::servers::runtime::active(self).is_sidecar()
+        crate::servers::runtime::active(self).is_sidecar() && crate::servers::local::own_on_this_machine()
     }
 
     /// Whether session `sid` can open its workspace files in the pane (`policy.ts:398`).

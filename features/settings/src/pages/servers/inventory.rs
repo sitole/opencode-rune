@@ -36,13 +36,25 @@ pub fn list(s: &dyn SettingsHost) -> Vec<Server> {
     items
 }
 
+/// Whether `server` is the app's own while the local server is turned off: Settings › Servers
+/// still lists it, so it can be turned on again, but nothing works against it.
+pub fn disabled(s: &dyn SettingsHost, server: &Server) -> bool {
+    matches!(server.kind, Kind::Own { .. }) && s.local_server_disabled()
+}
+
+/// [`list`] without the app's own server while it is turned off: the servers a page can show.
+pub fn usable(s: &dyn SettingsHost) -> Vec<Server> {
+    list(s).into_iter().filter(|x| !disabled(s, x)).collect()
+}
+
 /// The server per-server pages show: Settings' own pick while it's listed, else the first server.
 pub fn selected(s: &dyn SettingsHost) -> Server {
-    let all = list(s);
+    let all = usable(s);
     let key = &s.settings_pages().server.key;
     all.iter()
         .find(|x| x.key == *key)
         .or_else(|| all.first())
         .cloned()
+        .or_else(|| list(s).into_iter().next())
         .unwrap_or_else(fallback_own)
 }

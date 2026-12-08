@@ -132,7 +132,7 @@ pub fn ends_app() -> bool {
 /// Whether quit_last should stop the local background service (background-service.ts:51-53).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn should_stop_service_on_quit() -> bool {
-    ends_app() && !KEEP_SERVICE_RUNNING.load(Ordering::Acquire)
+    ends_app() && !KEEP_SERVICE_RUNNING.load(Ordering::Acquire) && crate::servers::local::enabled()
 }
 
 #[derive(Default)]
@@ -199,6 +199,7 @@ pub fn holds_quit(s: &mut App, tx: &mut Tx) -> bool {
         || crate::demo::requested()
         || rune::quitting()
         || !ends_app()
+        || crate::servers::local::disabled()
     {
         return false;
     }

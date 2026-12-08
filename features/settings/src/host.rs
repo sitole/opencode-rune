@@ -531,6 +531,21 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn set_server_hidden(&mut self, key: &ServerKey, hidden: bool, tx: &mut Tx) {
         let _ = (key, hidden, tx);
     }
+    /// Whether the app's own local server ("This computer") is turned off for this run.
+    fn local_server_disabled(&self) -> bool {
+        false
+    }
+    /// Whether this run lets the person turn the local server on or off: not one given a server
+    /// (`--server`, `OPENCODE_SERVER_URL`) or told to run without it (`--no-local-server`).
+    fn local_server_toggleable(&self) -> bool {
+        false
+    }
+    fn set_local_server_enabled(&mut self, enabled: bool, tx: &mut Tx) {
+        let _ = tx;
+        let before = self.settings().to_json();
+        self.settings_mut().local_server_enabled = enabled;
+        crate::persist_settings_diff(self.persists(), &before, self.settings());
+    }
     fn server_add_menu_items(&self) -> Vec<(String, String)> {
         Vec::new()
     }

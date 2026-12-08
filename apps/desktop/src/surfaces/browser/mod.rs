@@ -244,7 +244,7 @@ mod native {
         /// refuses non-HTTP(S), credentialed URLs, and any local/loopback URL on a remote server.
         pub fn external_url_allowed_for_session(&self, sid: Option<&str>, url: &str) -> bool {
             let Some(clean) = external_url(url) else { return false };
-            let remote = !self.browser_server_for_session(sid).is_sidecar();
+            let remote = !self.session_server_is_local(sid);
             !(remote && is_local_or_loopback_http_url(clean))
         }
 
@@ -259,7 +259,7 @@ mod native {
                 .host
                 .tab(id)
                 .is_some_and(|t| matches!(t.context, browser_pane::ContextKind::RemoteServer { .. }))
-                || !self.browser_server_for_session(sid.as_deref()).is_sidecar();
+                || !self.session_server_is_local(sid.as_deref());
             !(remote && is_local_or_loopback_http_url(clean))
         }
 
@@ -453,7 +453,7 @@ mod native {
                         crate::Source::Fixture => true,
                     }
                 } else {
-                    crate::servers::runtime::own_server().is_none_or(|own| own.is_local())
+                    crate::servers::runtime::own_server().is_some_and(|own| own.is_local())
                 };
             if same_machine {
                 browser_pane::ContextKind::Default

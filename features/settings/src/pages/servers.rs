@@ -249,15 +249,23 @@ fn card(p: &Pal, rows: Vec<El>) -> El {
 }
 
 fn hidden_badge(p: &Pal) -> El {
+    badge(p, "settings-server-hidden-badge", t!("settings.servers.hidden"))
+}
+
+fn disabled_badge(p: &Pal) -> El {
+    badge(p, "settings-server-disabled-badge", t!("rune.settings.servers.disabled"))
+}
+
+fn badge(p: &Pal, key: &'static str, label: &str) -> El {
     row()
-        .key("settings-server-hidden-badge")
+        .key(key)
         .h(18.0)
         .px(5.0)
         .center()
         .radius(4.0)
         .fill(p.layer2)
         .box_shadow(Pal::ring_in(p.border))
-        .child(text(t!("settings.servers.hidden")).font(HIDDEN_BADGE).color(p.muted))
+        .child(text(label.to_owned()).font(HIDDEN_BADGE).color(p.muted))
 }
 
 fn connection_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Server, shell_menu: bool) -> El {
@@ -275,7 +283,7 @@ fn connection_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server:
             let open = s.popup().open_at(&format!("settings-server-menu-{}", http.url));
             col().key(format!("settings-server-row-{}", server.key)).w_full().py(20.0).child(http_row_with::<H>(p, http, health.as_ref(), shell_key, open, hidden))
         }
-        Kind::Own { .. } => own_row::<H>(s, p, server, shell_key, hidden),
+        Kind::Own { .. } => own_row::<H>(s, p, server, shell_key, hidden, inventory::disabled(s, server)),
     }
 }
 
@@ -313,6 +321,8 @@ fn handle_own_menu_pick(s: &mut dyn SettingsHost, server_key: &ServerKey, shell_
             s.set_server_hidden(server_key, true, tx);
         }
         Some("sign-out") => s.page_sign_out(),
+        Some("disable-local") => s.set_local_server_enabled(false, tx),
+        Some("enable-local") => s.set_local_server_enabled(true, tx),
         _ => {}
     }
 }
@@ -331,16 +341,27 @@ fn build_own_menu(s: &dyn SettingsHost, server_key: &ServerKey, shell_key: Optio
     } else {
         Vec::new()
     };
-    if s.server_is_hidden(server_key) {
-        menu = menu.item(Item::new("show", t!("server.menu.show")));
-    } else if s.server_can_hide(server_key) {
-        menu = menu.item(Item::new("hide", t!("server.menu.hide")));
+    let disabled = s.local_server_disabled();
+    if !disabled {
+        if s.server_is_hidden(server_key) {
+            menu = menu.item(Item::new("show", t!("server.menu.show")));
+        } else if s.server_can_hide(server_key) {
+            menu = menu.item(Item::new("hide", t!("server.menu.hide")));
+        }
+    }
+    if s.local_server_toggleable() {
+        menu = menu.item(if disabled {
+            Item::new("enable-local", t!("rune.server.menu.enableLocal"))
+        } else {
+            Item::new("disable-local", t!("rune.server.menu.disableLocal"))
+        });
     }
     let menu = if s.can_page_sign_out() { menu.separator().item(Item::new("sign-out", t!("rune.web.signOut"))) } else { menu };
     (menu, opts)
 }
 
-fn own_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Server, shell_key: Option<ServerKey>, hidden: bool) -> El {
+fn own_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Server, shell_key: Option<ServerKey>, hidden: bool, disabled: bool) -> El {
+    let shell_key = shell_key.filter(|_| !disabled);
     let url = server.address();
     let server_key = server.key.clone();
     let open = s.popup().open_at("settings-server-menu");
@@ -386,7 +407,7 @@ fn own_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Serve
                 .min_w(0.0)
                 .gap(10.0)
                 .items_start()
-                .child(status_indicator(p, server.health.as_ref()))
+                .child(if disabled { status_mark(p, Indicator::Unknown) } else { status_indicator(p, server.health.as_ref()) })
                 .child(
                     col()
                         .grow(1.0)
@@ -399,11 +420,12 @@ fn own_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Serve
                                 .center_y()
                                 .min_w(0.0)
                                 .child(text(server.name.clone()).font(BODY_MED.lh(16.0)).color(p.text).truncate().shrink().min_w(0.0))
-                                .children(hidden.then(|| hidden_badge(p))),
+                                .children((hidden && !disabled).then(|| hidden_badge(p)))
+                                .children(disabled.then(|| disabled_badge(p))),
                         )
                         .children((!url.is_empty()).then(|| text(url).font(META).color(p.muted).truncate())),
                 );
-            if hidden { lead.opacity(0.6) } else { lead }
+            if hidden || disabled { lead.opacity(0.6) } else { lead }
         })
         .child(dots)
 }

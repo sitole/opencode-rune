@@ -16,6 +16,11 @@ pub(super) fn first_launch(s: &mut App, tx: &mut Tx) {
     if !s.window.fresh || !s.persists() || *s.route != Route::Home || !s.tabs.is_empty() || !crate::servers::list().is_empty() {
         return;
     }
+    // The folder is made on this machine: only for the local server, reached on it.
+    let local = matches!(&*s.source, crate::Source::Live { server, .. } if server.is_local());
+    if crate::servers::local::disabled() || !crate::servers::runtime::active(s).is_sidecar() || !local {
+        return;
+    }
     if FIRST_LAUNCH.swap(true, Ordering::Relaxed) {
         return;
     }

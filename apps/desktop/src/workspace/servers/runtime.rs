@@ -63,7 +63,8 @@ struct Runtime {
     /// What the last sync listed, to step the controllers only on a change.
     inputs: Vec<(ServerConn, String)>,
     /// Last `(servers::version, server_sources::version, sidecar_gen)` synced (safe across windows:
-    /// `sync` returns early when `sidecar` is `None`, so `registry::list` never reads `App::source`).
+    /// `sync` returns early while the local server is on and `sidecar` is `None`, so
+    /// `registry::list` never reads `App::source`).
     registry_stamp: Option<(u64, u64, u64)>,
     version: u64,
     #[cfg(not(target_arch = "wasm32"))]
@@ -98,6 +99,15 @@ pub fn set_sidecar(server: &Server) {
             r.sidecar_gen = r.sidecar_gen.wrapping_add(1);
             r.registry_stamp = None;
         }
+    });
+}
+
+/// The local server was turned off (`servers::local`): the app has no own server until it's on.
+pub(crate) fn clear_sidecar() {
+    RUNTIME.with_borrow_mut(|r| {
+        r.sidecar = None;
+        r.sidecar_gen = r.sidecar_gen.wrapping_add(1);
+        r.registry_stamp = None;
     });
 }
 
@@ -199,7 +209,11 @@ pub fn label(key: &ServerKey) -> String {
         return name;
     }
     if key.is_sidecar() {
-        return super::health::hostname(key).unwrap_or_else(|| opencode_i18n::t!("server.thisComputer").to_owned());
+        let own = own_server().filter(|_| !super::local::own_on_this_machine());
+        return super::health::hostname(key).unwrap_or_else(|| match own {
+            Some(own) => own.base.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned(),
+            None => opencode_i18n::t!("server.thisComputer").to_owned(),
+        });
     }
     key.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned()
 }
@@ -227,9 +241,11 @@ pub fn signed_out(key: &ServerKey) -> bool {
 fn sync(s: &App) {
     let srv_ver = super::version();
     let src_ver = crate::plugin_host::server_sources::version();
+    // Without the local server the added and plugins' servers sync alone.
+    let local = super::local::enabled();
     let Some((reg_stamp, own)) = RUNTIME.with_borrow(|r| {
         let stamp = (srv_ver, src_ver, r.sidecar_gen);
-        (r.registry_stamp != Some(stamp)).then(|| r.sidecar.clone().map(|own| (stamp, own))).flatten()
+        (r.registry_stamp != Some(stamp) && (!local || r.sidecar.is_some())).then(|| (stamp, r.sidecar.clone()))
     }) else {
         return;
     };
@@ -246,13 +262,13 @@ fn sync(s: &App) {
         r.version += 1;
         let conns = inputs.iter().map(|(c, _)| c.clone()).collect();
         let fx = controllers::step(&mut r.controllers, controllers::Event::ServersSynced(conns));
-        apply(r, fx, &own);
+        apply(r, fx, own.as_ref());
         // A server that keeps its controller may still move (the sidecar, a plugin's port): its
         // connection follows, and the copy starts again on the new address.
         for (conn, name) in &inputs {
             let key = conn.key();
             let Some(l) = r.listed.iter_mut().find(|l| l.key == key) else { continue };
-            let server = server_for(conn, &own);
+            let server = server_for(conn, own.as_ref());
             if server.base != l.server.base || server.auth_header() != l.server.auth_header() {
                 r.peers.remove(&key);
             }
@@ -267,7 +283,7 @@ fn sync(s: &App) {
 
 /// Runs the controllers' effects: a disposed server leaves the listing and drops its copy (one
 /// that refused our credentials stays, signed out); a created one joins it.
-fn apply(r: &mut Runtime, fx: rune::machine::Effects<controllers::Effect>, own: &Server) {
+fn apply(r: &mut Runtime, fx: rune::machine::Effects<controllers::Effect>, own: Option<&Server>) {
     for effect in fx {
         match effect {
             // One that refused our credentials stays listed, signed out (Home's lock, the tab's
@@ -295,28 +311,42 @@ fn apply(r: &mut Runtime, fx: rune::machine::Effects<controllers::Effect>, own: 
 /// A health probe answered (`health.reported`): a server that rejects its credentials stops its
 /// connection, and starts it again once a probe with the same credentials answers.
 pub fn reported(probe: &opencode_servers::health::Probe) {
-    let Some(own) = own_server() else { return };
+    let own = own_server();
+    if own.is_none() && super::local::enabled() {
+        return;
+    }
     RUNTIME.with_borrow_mut(|r| {
         let event = controllers::Event::HealthReported { key: probe.key.clone(), auth: probe.auth.clone(), result: probe.result.clone() };
         let fx = controllers::step(&mut r.controllers, event);
         if fx.is_empty() {
             return;
         }
-        apply(r, fx, &own);
+        apply(r, fx, own.as_ref());
         r.version += 1;
     });
 }
 
 /// The connection for `conn`: the app's own server as launch found it; another with its
 /// password, its files another machine's unless it's on the app's own loopback port.
-fn server_for(conn: &ServerConn, own: &Server) -> Server {
-    let Some(http) = conn.http().filter(|_| !conn.builtin()) else { return own.clone() };
+fn server_for(conn: &ServerConn, own: Option<&Server>) -> Server {
+    if conn.builtin()
+        && let Some(own) = own
+    {
+        return own.clone();
+    }
+    let Some(http) = conn.http().filter(|_| !conn.builtin()) else { return offline_server(&conn.key()) };
     // Added and plugin servers have the same passive page readers as the initial server.
     let mut server = Server::anonymous(&http.url);
     if let Some(p) = http.password.as_deref().filter(|p| !p.is_empty()) {
         server = server.with_password(p);
     }
-    if conn.local(Some(&own.base)) { server } else { server.with_remote_files() }
+    if conn.local(own.map(|o| o.base.as_str())) { server } else { server.with_remote_files() }
+}
+
+/// What a half of server `key` holds while it has no connection: an address nothing answers on,
+/// so nothing it asks reaches a server.
+pub(crate) fn offline_server(key: &ServerKey) -> Server {
+    Server::new(&format!("http://{}.invalid", key.as_str().replace([':', '/'], "-"))).with_remote_files()
 }
 
 /// The server the window works against now. Subscribes the enclosing `rune::region` to
@@ -576,8 +606,8 @@ fn new_half(s: &mut App, key: &ServerKey, adopt: bool) -> (Meta, Half) {
     let allow_send = matches!(*Tracked::untracked(&s.source), Source::Live { allow_send: true, .. });
     let (meta, server) = match &listed {
         Some(l) => (Meta { listing: Listing::Listed(l.attempt), base: l.server.base.clone(), auth: l.server.auth_header().map(str::to_owned) }, l.server.clone()),
-        None if key.is_sidecar() => (Meta::default(), own_server().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER))),
-        None => (Meta::default(), Server::new(&format!("http://{}.invalid", key.as_str().replace([':', '/'], "-"))).with_remote_files()),
+        None if key.is_sidecar() && super::local::enabled() => (Meta::default(), own_server().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER))),
+        None => (Meta::default(), offline_server(key)),
     };
     let phase = if listed.is_some() { crate::launch::Phase::Waiting { beta_tabs: false, fallback_fixture: false } } else { crate::launch::Phase::Unlisted };
     s.launch.set_phase(key.as_str(), phase);
@@ -686,7 +716,7 @@ fn refit(s: &mut App) {
         s.forget_server_caches(&key, &old_base);
     }
     let key = s.checkout.slot.active.clone();
-    let probing_own = key.is_sidecar() && matches!(s.launch.phase(key.as_str()), Some(crate::launch::Phase::Probing { .. }));
+    let probing_own = key.is_sidecar() && super::local::enabled() && matches!(s.launch.phase(key.as_str()), Some(crate::launch::Phase::Probing { .. }));
     if !probing_own && stale(&key, &s.checkout.slot.meta) {
         let old_base = s.checkout.slot.meta.base.clone();
         // The same server under a new listing (it signed us out, moved, or took us back): what the
@@ -720,8 +750,12 @@ fn refit(s: &mut App) {
 }
 
 /// The window starts on the app's own server (`App::load_live`): `server`, or where an earlier
-/// window's launch found it.
+/// window's launch found it. Without the local server it starts on none: its half stays
+/// unlisted, and takes the app's own server's listing once the local server is on again.
 pub fn bind(s: &mut App, server: Server) -> Server {
+    if !super::local::enabled() {
+        return server;
+    }
     let server = own_server().unwrap_or(server);
     s.checkout.slot.meta.base = server.base.clone();
     s.checkout.slot.meta.auth = server.auth_header().map(str::to_owned);

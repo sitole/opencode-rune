@@ -31,6 +31,9 @@ use rune::machine::Attempt;
 
 struct Inner {
     state: machine::State,
+    /// The newest attempt any effect started: [`restart`] starts past it, so a stopped
+    /// attempt's late result is stale.
+    last_attempt: Attempt,
     next_reply: ReplyId,
     waiters: HashMap<ReplyId, mpsc::Sender<Result<HttpBase, String>>>,
     published: Option<HttpBase>,
@@ -46,10 +49,14 @@ struct Manager {
 
 static MANAGER: OnceLock<Manager> = OnceLock::new();
 static STARTED: Once = Once::new();
+/// Held while [`stop_managed`] stops the service, and taken by a connect before it looks for
+/// one, so a stop and a start that follows it don't interleave.
+static SERVICE: Mutex<()> = Mutex::new(());
 
-/// Whether this process manages its own local OpenCode background service (windowed runs with no
-/// explicit --server, OPENCODE_SERVER_URL, --fixture, or --demo).
-pub fn managed() -> bool {
+/// Whether this run is one that would manage a local OpenCode background service (windowed runs
+/// with no explicit --server, OPENCODE_SERVER_URL, --fixture, or --demo), whatever the Disable
+/// local server setting says.
+fn owns_service() -> bool {
     if crate::headless() || crate::arg("--server").is_some() || crate::arg("--fixture").is_some() || crate::demo::requested() {
         return false;
     }
@@ -57,6 +64,12 @@ pub fn managed() -> bool {
         .and_then(|v| v.into_string().ok())
         .is_some_and(|v| !v.trim().is_empty());
     !explicit_env
+}
+
+/// Whether this process manages its own local OpenCode background service: [`owns_service`],
+/// while the local server is on (`servers::local`).
+pub fn managed() -> bool {
+    owns_service() && super::local::enabled()
 }
 
 /// Starts the background service machine at process boot (before the first window opens),
@@ -173,6 +186,57 @@ pub fn dispose() {
     dispatch(m, Event::Disposed);
 }
 
+/// The local server was turned off: releases every waiter, and stops the local background
+/// service on a thread unless it is a reused development server. [`restart`] starts it again.
+pub fn stop_managed() {
+    if let Some(m) = MANAGER.get() {
+        m.disposed.store(true, Ordering::Relaxed);
+        dispatch(m, Event::Disposed);
+        let mut inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.published = None;
+        inner.retry_notice = None;
+    }
+    let (reuse, isolated) = server_flags();
+    if !owns_service() || reuse {
+        return;
+    }
+    std::thread::Builder::new().name("opencode-sidecar-stop".into()).spawn(move || {
+        let _held = SERVICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if super::local::enabled() {
+            return;
+        }
+        let env = shell_env::cached_service_env(isolated);
+        let Some(file) = registration_file(false, isolated, Some(&env)) else { return };
+        if let Err(err) = service::stop(&file, service::PtyMode::Clear, service::DEFAULT_TIMING) {
+            eprintln!("opencode-rune: failed to stop the local background service: {err}");
+        }
+    }).ok();
+}
+
+/// The local server was turned on again: the machine [`stop_managed`] disposed starts a new
+/// first connect, past every attempt before it.
+pub fn restart() {
+    if !managed() {
+        return;
+    }
+    let Some(m) = MANAGER.get() else {
+        let _ = manager();
+        return;
+    };
+    let attempt = {
+        let mut inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner.state != machine::State::Disposed {
+            return;
+        }
+        let attempt = Attempt(inner.last_attempt.0 + 1);
+        inner.last_attempt = attempt;
+        inner.state = machine::State::Connecting { attempt, waiters: Vec::new() };
+        attempt
+    };
+    m.disposed.store(false, Ordering::Relaxed);
+    spawn_connect(attempt, ConnectMode::Initial);
+}
+
 /// Disposes waiters on app quit and stops the local background service when the user
 /// turned off "Keep running in the background" (`packages/desktop/src/main/service/background-service.ts:48-57`,
 /// `opencode#66499`). Never stops a reused development server.
@@ -213,6 +277,7 @@ fn manager() -> &'static Manager {
         Manager {
             inner: Mutex::new(Inner {
                 state,
+                last_attempt: Attempt(1),
                 next_reply: 0,
                 waiters: HashMap::new(),
                 published: None,
@@ -264,7 +329,12 @@ fn dispatch(m: &Manager, event: Event) {
         let fx = machine::step(&mut inner.state, event);
         for effect in fx {
             match effect {
-                Effect::Connect { attempt, mode } => connects.push((attempt, mode)),
+                Effect::Connect { attempt, mode } => {
+                    if attempt.0 > inner.last_attempt.0 {
+                        inner.last_attempt = attempt;
+                    }
+                    connects.push((attempt, mode));
+                }
                 Effect::Verify { attempt } => verifies.push(attempt),
                 Effect::Publish(data) => {
                     inner.published = Some(data);
@@ -310,6 +380,7 @@ fn dispatch(m: &Manager, event: Event) {
 fn spawn_connect(attempt: Attempt, mode: ConnectMode) {
     let _ = std::thread::Builder::new().name("opencode-sidecar".into()).spawn(move || {
         let Some(m) = MANAGER.get() else { return };
+        drop(SERVICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         if mode == ConnectMode::Initial
             && let Some(data) = probe_initial()
         {
